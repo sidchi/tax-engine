@@ -42,6 +42,8 @@ object SampleData {
     fun levy(level: JurisdictionLevel, code: String, percent: String, country: CountryCode = US) =
         JurisdictionRate(Jurisdiction(country, level, code, "Sample $code"), TaxRate.ofPercent(percent))
 
+    // Fixture builders are called with named arguments and defaults, so the parameter count isn't a readability issue.
+    @Suppress("LongParameterList")
     fun line(
         id: String,
         price: String,
@@ -51,6 +53,7 @@ object SampleData {
         taxCode: String = "SAAS",
     ) = TaxableLine(LineId(id), ProductTaxCode(taxCode), Money.of(price, currency), BigDecimal(quantity), discounts)
 
+    @Suppress("LongParameterList")
     fun request(
         lines: List<TaxableLine>,
         currency: String = "USD",
