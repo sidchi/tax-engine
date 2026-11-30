@@ -1,0 +1,16 @@
+case: wa-rounding-per-invoice
+date: 2026-01-15, tax address: US WA 98000
+currency: USD, pricing: TAX_EXCLUSIVE, rounding: PER_INVOICE HALF_UP
+line a SAAS: taxable 0.99, tax 0.11, total 1.10
+  STATE US-WA 6.5%: tax 0.07 on 0.99
+  CITY US-WA-SAMPLE-CITY 3.6%: tax 0.04 on 0.99
+line b SAAS: taxable 0.99, tax 0.10, total 1.09
+  STATE US-WA 6.5%: tax 0.06 on 0.99
+  CITY US-WA-SAMPLE-CITY 3.6%: tax 0.04 on 0.99
+line c SAAS: taxable 0.99, tax 0.09, total 1.08
+  STATE US-WA 6.5%: tax 0.06 on 0.99
+  CITY US-WA-SAMPLE-CITY 3.6%: tax 0.03 on 0.99
+jurisdictions:
+  STATE US-WA 6.5%: tax 0.19 on 2.97
+  CITY US-WA-SAMPLE-CITY 3.6%: tax 0.11 on 2.97
+totals: subtotal 2.97, tax 0.30, grand total 3.27

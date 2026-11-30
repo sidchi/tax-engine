@@ -22,6 +22,13 @@ dependencies {
     detektPlugins(libs.detekt.formatting)
 }
 
+// Golden files under src/test/resources/golden pin tax results. `./gradlew :tax-core:test -PupdateGolden` rewrites
+// them from the current output; the diff is then reviewed like code, because a changed golden file is a changed tax.
+tasks.named<Test>("test") {
+    systemProperty("golden.update", providers.gradleProperty("updateGolden").isPresent)
+    systemProperty("golden.dir", layout.projectDirectory.dir("src/test/resources/golden").asFile.absolutePath)
+}
+
 // Guardrail for the module boundary declared in settings.gradle.kts: fail `check` if Spring (or anything
 // pulling it in transitively) ever lands on tax-core's runtime classpath.
 val verifyFrameworkFree by tasks.registering {

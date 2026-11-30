@@ -1,0 +1,13 @@
+case: de-vat-inclusive-standard-reduced-exempt
+date: 2026-01-15, tax address: DE 10115
+currency: EUR, pricing: TAX_INCLUSIVE, rounding: PER_LINE HALF_UP
+line saas SAAS: taxable 10.00, tax 1.90, total 11.90
+  COUNTRY DE 19%: tax 1.90 on 10.00
+line ebook DIGITAL.EBOOK: taxable 10.00, tax 0.70, total 10.70
+  COUNTRY DE 7%: tax 0.70 on 10.00
+line advice FINANCIAL: taxable 50.00, tax 0.00, total 50.00
+  not taxable
+jurisdictions:
+  COUNTRY DE 19%: tax 1.90 on 10.00
+  COUNTRY DE 7%: tax 0.70 on 10.00
+totals: subtotal 70.00, tax 2.60, grand total 72.60

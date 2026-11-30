@@ -1,0 +1,11 @@
+case: ie-ebook-zero-rated
+date: 2026-01-15, tax address: IE
+currency: EUR, pricing: TAX_INCLUSIVE, rounding: PER_LINE HALF_UP
+line ebook DIGITAL.EBOOK: taxable 9.99, tax 0.00, total 9.99
+  COUNTRY IE 0%: tax 0.00 on 9.99
+line saas SAAS: taxable 10.00, tax 2.30, total 12.30
+  COUNTRY IE 23%: tax 2.30 on 10.00
+jurisdictions:
+  COUNTRY IE 0%: tax 0.00 on 9.99
+  COUNTRY IE 23%: tax 2.30 on 10.00
+totals: subtotal 19.99, tax 2.30, grand total 22.29

@@ -1,0 +1,10 @@
+case: wa-saas-stacked
+date: 2026-01-15, tax address: US WA 98000
+currency: USD, pricing: TAX_EXCLUSIVE, rounding: PER_LINE HALF_UP
+line 1 SAAS: taxable 100.00, tax 10.10, total 110.10
+  STATE US-WA 6.5%: tax 6.50 on 100.00
+  CITY US-WA-SAMPLE-CITY 3.6%: tax 3.60 on 100.00
+jurisdictions:
+  STATE US-WA 6.5%: tax 6.50 on 100.00
+  CITY US-WA-SAMPLE-CITY 3.6%: tax 3.60 on 100.00
+totals: subtotal 100.00, tax 10.10, grand total 110.10
