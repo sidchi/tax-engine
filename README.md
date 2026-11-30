@@ -10,8 +10,8 @@ or down.
 > Every rate, address and jurisdiction in this repo is a synthetic or clearly labeled sample, not authoritative tax
 > data, and there are no real provider credentials anywhere.
 
-> **Status:** domain model and quote math in `tax-core`. The provider SPI and rule-table provider are next. See
-> [ROADMAP.md](ROADMAP.md).
+> **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`. The
+> Vertex-style adapter is next. See [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -91,6 +91,42 @@ How a quote is calculated:
 
 A provider must return a rate list for *every* line (empty means exempt); a missing line is an error rather than
 a silent zero, because an undercharge is the expensive failure in tax.
+
+## Providers
+
+Providers implement the `TaxProvider` SPI (`io.github.sidchi.tax.provider`): given a `TaxRequest`, return a
+`TaxQuote`, or throw a sealed `TaxProviderException`. A provider decides *which* rates apply and delegates the cents
+to `QuoteCalculator`, so rounding is identical whichever provider answered. Providers fail closed: an address they
+cannot source, or a rate missing for the transaction date, is an exception, never a zero-tax quote.
+
+**`RuleTableProvider`** (`.provider.ruletable`) is the in-house, in-process provider. A `RuleTable` holds one
+`JurisdictionRule` per jurisdiction:
+
+| Piece | Role |
+|-------|------|
+| `AddressMatcher` | Country, optional region, optional postal-code prefixes. Local levies stack on top of state ones. |
+| `DatedRate` | Standard rate over a half-open date range `[from, until)`, so a rate change has no gap and no overlap; overlaps are rejected when the table is built. |
+| `Taxability` | Per product tax code: `Standard`, `Reduced(rate)`, `ZeroRated` or `Exempt`. Codes are matched hierarchically on `.`, so `DIGITAL.EBOOK.AUDIO` inherits `DIGITAL.EBOOK`'s rule. |
+
+Zero-rated and exempt both charge nothing but are reported differently: a zero-rated line shows up as a 0% levy
+(it goes on the VAT return), an exempt line has no levy at all. A jurisdiction that taxes nothing, like a state
+with no sales tax, is a rule that exempts everything, so "no tax here" is always stated in the table.
+
+`SampleRuleTable` is a **sample** table (rounded, illustrative rates and invented local jurisdictions; not tax
+advice) covering a WA state + city levy with a rate change, CA with SaaS exempt, OR with no sales tax, and DE/FR/IE
+VAT with reduced, zero-rated and exempt products.
+
+### Golden-file tests
+
+The tricky cases (stacked levies, a rate change, exemptions, zero-rated and reduced VAT, tax-inclusive extraction,
+per-line vs. per-invoice rounding) are pinned as golden files in
+[`tax-core/src/test/resources/golden/rule-table`](tax-core/src/test/resources/golden/rule-table), each a readable
+receipt of one quote. To regenerate them after an intended change:
+
+```bash
+./gradlew :tax-core:test -PupdateGolden   # rewrite golden files from current output
+git diff tax-core/src/test/resources/golden  # review: a changed golden file is a changed tax result
+```
 
 ## Modules
 
