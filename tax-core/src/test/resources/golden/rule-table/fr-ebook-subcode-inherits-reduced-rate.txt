@@ -1,0 +1,11 @@
+case: fr-ebook-subcode-inherits-reduced-rate
+date: 2026-01-15, tax address: FR 75001
+currency: EUR, pricing: TAX_EXCLUSIVE, rounding: PER_LINE HALF_UP
+line audiobook DIGITAL.EBOOK.AUDIO: taxable 20.00, tax 1.10, total 21.10
+  COUNTRY FR 5.5%: tax 1.10 on 20.00
+line saas SAAS: taxable 100.00, tax 20.00, total 120.00
+  COUNTRY FR 20%: tax 20.00 on 100.00
+jurisdictions:
+  COUNTRY FR 5.5%: tax 1.10 on 20.00
+  COUNTRY FR 20%: tax 20.00 on 100.00
+totals: subtotal 120.00, tax 21.10, grand total 141.10

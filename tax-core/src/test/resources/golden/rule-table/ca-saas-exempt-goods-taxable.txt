@@ -1,0 +1,12 @@
+case: ca-saas-exempt-goods-taxable
+date: 2026-01-15, tax address: US CA 90001
+currency: USD, pricing: TAX_EXCLUSIVE, rounding: PER_LINE HALF_UP
+line saas SAAS: taxable 49.99, tax 0.00, total 49.99
+  not taxable
+line goods GENERAL: taxable 20.00, tax 1.90, total 21.90
+  STATE US-CA 7.25%: tax 1.45 on 20.00
+  DISTRICT US-CA-SAMPLE-DISTRICT 2.25%: tax 0.45 on 20.00
+jurisdictions:
+  STATE US-CA 7.25%: tax 1.45 on 20.00
+  DISTRICT US-CA-SAMPLE-DISTRICT 2.25%: tax 0.45 on 20.00
+totals: subtotal 69.99, tax 1.90, grand total 71.89
