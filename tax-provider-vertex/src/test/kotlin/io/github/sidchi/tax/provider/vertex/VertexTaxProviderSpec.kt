@@ -192,10 +192,12 @@ class VertexTaxProviderSpec : FunSpec({
             provider().quote(VertexFixtures.waRequest)
         }.reason shouldContain "unreadable JSON"
 
-        stubSupplies("""{"data": {"lineItems": []}}""")
-        shouldThrow<TaxProviderException.InvalidResponse> {
-            provider().quote(VertexFixtures.waRequest)
-        }.reason shouldContain "unreadable response shape"
+        listOf("""{"data": {"lineItems": []}}""", "", "null").forEach { body ->
+            stubSupplies(body)
+            shouldThrow<TaxProviderException.InvalidResponse> {
+                provider().quote(VertexFixtures.waRequest)
+            }.reason shouldBe "unexpected response shape"
+        }
     }
 
     test("a provider whose reported tax disagrees with its own rates fails loudly") {

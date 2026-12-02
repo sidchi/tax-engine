@@ -1,7 +1,6 @@
 package io.github.sidchi.tax.provider.vertex
 
 import com.fasterxml.jackson.core.JacksonException
-import com.fasterxml.jackson.core.JsonParseException
 import io.github.sidchi.tax.provider.TaxProviderException
 import io.github.sidchi.tax.provider.vertex.wire.ErrorResponse
 import io.github.sidchi.tax.provider.vertex.wire.SupplyRequest
@@ -42,12 +41,27 @@ internal class SuppliesClient(
         if (response.statusCode() !in HttpExchange.SUCCESS) {
             throw failure(response)
         }
-        return try {
-            VertexJson.mapper.readValue(response.body(), SupplyResponse::class.java)
+        return parse(response.body())
+    }
+
+    /**
+     * Parses in two steps so the error says which kind of wrong the body is: not JSON at all (truncated, HTML from a
+     * proxy), or JSON of the wrong shape (a field missing or mistyped). Parser messages can quote the body, which
+     * echoes the request, so only the location and the kind of failure are kept.
+     */
+    private fun parse(body: String): SupplyResponse {
+        val tree = try {
+            // An empty or `null` body becomes `{}`, which then fails the shape check below instead of mapping to null.
+            VertexJson.mapper.readTree(body).takeUnless { it.isMissingNode || it.isNull }
+                ?: VertexJson.mapper.createObjectNode()
         } catch (e: JacksonException) {
-            // The parser message can quote the body, which echoes the request; keep only the location.
             val where = e.location?.let { " at line ${it.lineNr}, column ${it.columnNr}" }.orEmpty()
-            throw TaxProviderException.InvalidResponse(config.providerId, "unreadable ${type(e)}$where", e)
+            throw TaxProviderException.InvalidResponse(config.providerId, "unreadable JSON$where", e)
+        }
+        return try {
+            VertexJson.mapper.treeToValue(tree, SupplyResponse::class.java)
+        } catch (e: JacksonException) {
+            throw TaxProviderException.InvalidResponse(config.providerId, "unexpected response shape", e)
         }
     }
 
@@ -86,9 +100,6 @@ internal class SuppliesClient(
             .orEmpty()
         return if (codes.isEmpty()) "" else codes.joinToString(", ", prefix = " (", postfix = ")")
     }
-
-    private fun type(error: JacksonException): String =
-        if (error is JsonParseException) "JSON" else "response shape"
 
     companion object {
         private const val HTTP_UNAUTHORIZED = 401

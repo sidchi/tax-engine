@@ -100,7 +100,7 @@ class VertexResponseMapperSpec : FunSpec({
         invalid { rates(twoLines, response(item(1, "0", emptyList()), item(3, "0", emptyList()))) }
 
         val reordered = rates(twoLines, response(item(2, "0", emptyList()), item(1, "0", emptyList())))
-        reordered.keys shouldContainExactly listOf(LineId("a"), LineId("b"))
+        reordered.keys.toList() shouldContainExactly listOf(LineId("a"), LineId("b"))
     }
 
     test("rejects a line whose echoed id does not match the line sent under that number") {
