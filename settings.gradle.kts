@@ -16,5 +16,7 @@ dependencyResolutionManagement {
 
 // Framework-free domain and tax logic. Must never depend on Spring.
 include(":tax-core")
+// TaxProvider adapter for a Vertex O Series-style REST API, tested against WireMock. No Spring.
+include(":tax-provider-vertex")
 // Spring Boot service: HTTP API, persistence, provider wiring, ops.
 include(":tax-service")
