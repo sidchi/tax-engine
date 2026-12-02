@@ -1,0 +1,72 @@
+{
+  "data": {
+    "documentDate": "2026-01-15",
+    "subTotal": 199.97,
+    "totalTax": 15.15,
+    "total": 215.12,
+    "lineItems": [
+      {
+        "lineItemNumber": 1,
+        "lineItemId": "sub-1",
+        "totalTax": 9.09,
+        "taxes": [
+          {
+            "taxResult": "TAXABLE",
+            "taxType": "SALES",
+            "jurisdiction": { "jurisdictionType": "STATE", "jurisdictionId": 53, "value": "SAMPLE STATE" },
+            "imposition": { "value": "Sample Sales Tax" },
+            "effectiveRate": 0.065,
+            "calculatedTax": 5.85
+          },
+          {
+            "taxResult": "TAXABLE",
+            "taxType": "SALES",
+            "jurisdiction": { "jurisdictionType": "CITY", "jurisdictionId": 990001, "value": "SAMPLE CITY" },
+            "imposition": { "value": "Sample Local Sales Tax" },
+            "effectiveRate": 0.036,
+            "calculatedTax": 3.24
+          }
+        ]
+      },
+      {
+        "lineItemNumber": 2,
+        "lineItemId": "addon-2",
+        "totalTax": 6.06,
+        "taxes": [
+          {
+            "taxResult": "TAXABLE",
+            "jurisdiction": { "jurisdictionType": "STATE", "jurisdictionId": 53, "value": "SAMPLE STATE" },
+            "effectiveRate": 0.065,
+            "calculatedTax": 3.90
+          },
+          {
+            "taxResult": "TAXABLE",
+            "jurisdiction": { "jurisdictionType": "CITY", "jurisdictionId": 990001, "value": "SAMPLE CITY" },
+            "effectiveRate": 0.036,
+            "calculatedTax": 2.16
+          }
+        ]
+      },
+      {
+        "lineItemNumber": 3,
+        "lineItemId": "training-3",
+        "totalTax": 0.00,
+        "taxes": [
+          {
+            "taxResult": "EXEMPT",
+            "jurisdiction": { "jurisdictionType": "STATE", "jurisdictionId": 53, "value": "SAMPLE STATE" },
+            "effectiveRate": 0,
+            "calculatedTax": 0.00
+          },
+          {
+            "taxResult": "NONTAXABLE",
+            "jurisdiction": { "jurisdictionType": "CITY", "jurisdictionId": 990001, "value": "SAMPLE CITY" },
+            "effectiveRate": 0,
+            "calculatedTax": 0.00
+          }
+        ]
+      }
+    ]
+  },
+  "meta": { "app": "sample-stub" }
+}

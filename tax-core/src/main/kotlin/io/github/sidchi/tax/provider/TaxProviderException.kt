@@ -41,6 +41,41 @@ public sealed class TaxProviderException(
         providerId,
         "Provider $providerId has no rate for ${jurisdiction.level} ${jurisdiction.code} in effect on $date",
     )
+
+    /**
+     * The provider could not be reached or did not answer usefully in time: a timeout, a connection failure,
+     * throttling, a server error or failed authentication. The request itself may be fine, so retrying later or
+     * falling back to another provider can help.
+     */
+    public class Unavailable(
+        providerId: ProviderId,
+        /** What went wrong, safe to log (no request data). */
+        public val reason: String,
+        cause: Throwable? = null,
+    ) : TaxProviderException(providerId, "Provider $providerId is unavailable: $reason", cause)
+
+    /**
+     * The provider, or the adapter in front of it, refused the request as invalid, e.g. an address the provider
+     * cannot resolve or a product with no mapping to the provider's product classes. Retrying the same request
+     * against the same provider will not help.
+     */
+    public class Rejected(
+        providerId: ProviderId,
+        /** Why, safe to log (no street address). */
+        public val reason: String,
+    ) : TaxProviderException(providerId, "Provider $providerId rejected the request: $reason")
+
+    /**
+     * The provider answered, but the answer cannot be trusted: malformed, missing lines, or tax amounts that disagree
+     * with the rates it reported. It is treated as a failure and never repaired, so a bad response cannot turn into
+     * a wrong invoice.
+     */
+    public class InvalidResponse(
+        providerId: ProviderId,
+        /** What was wrong with the response, safe to log. */
+        public val reason: String,
+        cause: Throwable? = null,
+    ) : TaxProviderException(providerId, "Provider $providerId returned an unusable response: $reason", cause)
 }
 
 /** Country, region and postal code only, e.g. `US/WA/98000`, so the location is safe to log. */

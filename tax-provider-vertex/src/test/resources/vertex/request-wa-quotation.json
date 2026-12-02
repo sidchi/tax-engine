@@ -1,0 +1,45 @@
+{
+  "saleMessageType": "QUOTATION",
+  "transactionType": "SALE",
+  "documentDate": "2026-01-15",
+  "currency": { "isoCurrencyCodeAlpha": "USD" },
+  "seller": { "company": "SAMPLE-CO" },
+  "customer": {
+    "destination": {
+      "streetAddress1": "100 Sample Street",
+      "city": "Sampleville",
+      "mainDivision": "WA",
+      "postalCode": "98000",
+      "country": "US"
+    }
+  },
+  "lineItems": [
+    {
+      "lineItemNumber": 1,
+      "lineItemId": "sub-1",
+      "product": { "productClass": "SAMPLE-SAAS", "value": "SAAS" },
+      "quantity": { "value": 1 },
+      "unitPrice": 100.00,
+      "extendedPrice": 90.00,
+      "taxIncludedIndicator": false
+    },
+    {
+      "lineItemNumber": 2,
+      "lineItemId": "addon-2",
+      "product": { "productClass": "SAMPLE-SAAS", "value": "SAAS" },
+      "quantity": { "value": 3 },
+      "unitPrice": 19.99,
+      "extendedPrice": 59.97,
+      "taxIncludedIndicator": false
+    },
+    {
+      "lineItemNumber": 3,
+      "lineItemId": "training-3",
+      "product": { "productClass": "SAMPLE-TRAINING", "value": "SERVICE" },
+      "quantity": { "value": 1 },
+      "unitPrice": 50.00,
+      "extendedPrice": 50.00,
+      "taxIncludedIndicator": false
+    }
+  ]
+}

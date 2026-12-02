@@ -10,8 +10,9 @@ or down.
 > Every rate, address and jurisdiction in this repo is a synthetic or clearly labeled sample, not authoritative tax
 > data, and there are no real provider credentials anywhere.
 
-> **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`. The
-> Vertex-style adapter is next. See [ROADMAP.md](ROADMAP.md).
+> **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, plus a
+> Vertex-style adapter tested against a WireMock stub. The transaction lifecycle is next. See
+> [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -116,6 +117,42 @@ with no sales tax, is a rule that exempts everything, so "no tax here" is always
 advice) covering a WA state + city levy with a rate change, CA with SaaS exempt, OR with no sales tax, and DE/FR/IE
 VAT with reduced, zero-rated and exempt products.
 
+### Vertex-style adapter
+
+**`VertexTaxProvider`** (module `tax-provider-vertex`) talks to a REST API shaped like the public Vertex O Series v2
+documentation: an OAuth 2.0 client-credentials token, then one `supplies` endpoint whose `saleMessageType` selects
+the operation. It is verified against a WireMock stub with synthetic fixtures; it has never seen a real provider,
+real credentials or proprietary material.
+
+| Call | Sale message type | Effect |
+|------|-------------------|--------|
+| `quote(request)` (the SPI) | `QUOTATION` | Calculate only; the provider records nothing. |
+| `invoice(request, documentNumber)` | `INVOICE` | Calculate and record in the provider's tax journal (what gets filed). |
+| `distributeTax(request, documentNumber, chargedTax)` | `DISTRIBUTE_TAX` | The caller already charged tax per line; the provider splits it across jurisdictions and records it. |
+
+Design choices worth knowing:
+
+- **Rates from the provider, cents from the engine.** For quotes and invoices the provider's per-jurisdiction rates
+  go through `QuoteCalculator`, so rounding is identical to every other provider. The provider's own line totals
+  are then cross-checked; a gap of more than one minor unit per jurisdiction means its reported rates are not what
+  it charged, and the response is rejected. Distribute-tax is the exception: the total is fixed by the caller, so the
+  provider's split is used as-is but must add up to the charged tax exactly, in whole cents.
+- **Fail closed, classified.** Every failure is a `TaxProviderException`: `Unavailable` (timeout, connection
+  failure, 401/403 after one token refresh, 408, 429, 5xx), `Rejected` (other 4xx, or a product code with no mapped
+  provider class) or `InvalidResponse` (unparseable body, a missing or duplicated line, an unknown tax result, a rate
+  outside 0–100%). Nothing is defaulted to zero tax.
+- **Product codes are mapped, never passed through.** `ProductClassMapping` maps the engine's codes to provider
+  classes hierarchically (`DIGITAL.EBOOK` falls back to `DIGITAL`); an unmapped code is rejected, because a provider
+  that doesn't know a class usually taxes it as general goods.
+- **Privacy in errors.** Messages carry status codes and the provider's machine-readable error codes, never its
+  free-text details (which echo the customer's street address) and never the client secret.
+- **No retries beyond a token refresh.** Backoff, retry budgets and circuit breaking are per-provider policy for the
+  resilience layer (roadmap item 6), not something each adapter should reinvent.
+
+Credentials come from `ClientCredentials.fromEnvironment()` (`VERTEX_CLIENT_ID`, `VERTEX_CLIENT_SECRET`); endpoint
+paths, timeouts and the token refresh margin are in `VertexConfig`. The request and response bodies the tests pin
+live in [`tax-provider-vertex/src/test/resources/vertex`](tax-provider-vertex/src/test/resources/vertex).
+
 ### Golden-file tests
 
 The tricky cases (stacked levies, a rate change, exemptions, zero-rated and reduced VAT, tax-inclusive extraction,
@@ -133,6 +170,7 @@ git diff tax-core/src/test/resources/golden  # review: a changed golden file is 
 | Module | What lives there | Depends on |
 |--------|------------------|------------|
 | `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding) and the provider SPI. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
+| `tax-provider-vertex` | `VertexTaxProvider`: the Vertex-style REST adapter, its wire model, token cache and WireMock tests. | `tax-core`, Jackson, JDK `HttpClient` |
 | `tax-service` | Spring Boot app: HTTP API, transaction lifecycle, persistence, provider wiring, resilience, metrics. | `tax-core`, Spring Boot |
 
 `tax-core` staying framework-free is enforced, not just intended: its `verifyFrameworkFree` task (part of
@@ -159,6 +197,8 @@ assert that `env`, `beans` and `configprops` stay closed.
   so version alignment never leaks into detekt's isolated classpath.
 - **JUnit 5 + Kotest**: Kotest specs (including property-based tests) for `tax-core`, JUnit 5 with Spring's test
   support for `tax-service`, both on the JUnit Platform.
+- **WireMock** (standalone jar, so its Jetty and Jackson stay shaded) stubs the remote provider in
+  `tax-provider-vertex`'s tests.
 - **detekt** with the ktlint formatting rules; zero issues allowed. Overrides live in
   [`config/detekt/detekt.yml`](config/detekt/detekt.yml), each with its reason.
 - **GitHub Actions** runs `./gradlew build` on every push and pull request.

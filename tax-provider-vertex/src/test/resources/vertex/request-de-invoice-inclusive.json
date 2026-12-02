@@ -1,0 +1,28 @@
+{
+  "saleMessageType": "INVOICE",
+  "transactionType": "SALE",
+  "documentNumber": "INV-SAMPLE-0001",
+  "documentDate": "2026-01-15",
+  "currency": { "isoCurrencyCodeAlpha": "EUR" },
+  "seller": { "company": "SAMPLE-CO" },
+  "customer": {
+    "administrativeDestination": {
+      "streetAddress1": "Beispielweg 1",
+      "streetAddress2": "Hinterhaus",
+      "city": "Musterstadt",
+      "postalCode": "10115",
+      "country": "DE"
+    }
+  },
+  "lineItems": [
+    {
+      "lineItemNumber": 1,
+      "lineItemId": "ebook-1",
+      "product": { "productClass": "SAMPLE-DIGITAL", "value": "DIGITAL.EBOOK" },
+      "quantity": { "value": 2 },
+      "unitPrice": 9.99,
+      "extendedPrice": 19.98,
+      "taxIncludedIndicator": true
+    }
+  ]
+}
