@@ -10,9 +10,9 @@ or down.
 > Every rate, address and jurisdiction in this repo is a synthetic or clearly labeled sample, not authoritative tax
 > data, and there are no real provider credentials anywhere.
 
-> **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, plus a
-> Vertex-style adapter tested against a WireMock stub. The transaction lifecycle is next. See
-> [ROADMAP.md](ROADMAP.md).
+> **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, a
+> Vertex-style adapter tested against a WireMock stub, and the quote → commit → void/refund lifecycle persisted in
+> PostgreSQL. Resilience (timeouts, breakers, cached-rate fallback) is next. See [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -165,13 +165,68 @@ receipt of one quote. To regenerate them after an intended change:
 git diff tax-core/src/test/resources/golden  # review: a changed golden file is a changed tax result
 ```
 
+## Transaction lifecycle
+
+A `TaxTransaction` (`tax-core`, `io.github.sidchi.tax.lifecycle`) carries one calculation from quote to its end. It
+is an immutable aggregate; `TransactionService` in `tax-service` loads it, applies an operation and saves it.
+
+```
+           commit                 refund (part)            refund (rest)
+  QUOTED ─────────► COMMITTED ─────────────► PARTIALLY_REFUNDED ─────────► REFUNDED
+    │                   │  └───────────────── refund (all) ───────────────────▲
+    │ void              │ void
+    ▼                   ▼
+  VOIDED ◄──────────────┘
+```
+
+| Operation | What it does | Safe to retry because |
+|-----------|--------------|-----------------------|
+| `quote(key, request)` | Asks the provider, stores the quote as document 0. | Idempotency key + request fingerprint: same key and request returns the stored transaction; same key, different request is an `IdempotencyConflict`. |
+| `commit(id)` | Makes exactly the quoted tax final. Never re-quotes: the customer pays what they were shown. | Committing a committed transaction is a no-op. |
+| `void(id)` | The sale never happened (abandoned checkout, failed payment). Nothing is reported. | Voiding a voided transaction is a no-op. |
+| `refund(id, key, request)` | Credits tax back for whole lines, part of a line, or everything left, as a new document. | Its own idempotency key, because two refunds of 10.00 can both be real. |
+
+Design choices worth knowing:
+
+- **Refunds recalculate from the committed quote, not from today's rates.** A refund amount is in the terms the
+  line was priced in (pre-tax for US sales tax, tax-inclusive for EU VAT), and its tax is the committed line tax
+  pro rata, per jurisdiction.
+- **Cumulative rounding.** After each refund, the total credited on a line in a jurisdiction is
+  `round(charged tax × refunded so far / line amount)`, and the refund credits the difference. Rounding error can't
+  accumulate, credits never exceed what was charged, and the refund that empties a line credits exactly the
+  remainder. Rounding each refund on its own would credit 0.03 three times for a 0.10 tax refunded in thirds and
+  strand a cent; a property test checks random splits under four rounding modes and both pricing modes.
+- **A void is not a refund.** Once a credit has been issued (and possibly reported), the transaction can no longer be
+  voided; the rest has to be refunded.
+- **The provider is called outside any database transaction**, so a slow provider never holds a connection or a row
+  lock. Concurrent writers are serialized by optimistic locking (`version` column): the loser reloads and re-applies
+  its operation to the fresh state, so racing refunds can't over-credit. A test races eight refunds for four
+  available quarters of a line to prove it.
+- **Fingerprints, not request bodies.** Idempotency compares a SHA-256 over a canonical form of the request
+  (`19.9` and `19.90` are the same price). The street address is part of the digest but never stored.
+
+### Persistence
+
+PostgreSQL, schema managed by Flyway (`tax-service/src/main/resources/db/migration`), accessed with plain SQL
+through Spring's `JdbcClient`:
+
+| Table | Holds |
+|-------|-------|
+| `tax_transaction` | Header: idempotency key (unique), fingerprint, provider, status, currency, pricing and rounding policy, tax point date, optimistic-lock `version`. |
+| `tax_document` | Document 0 is the quote; 1..n are refund credits with their own idempotency key and fingerprint. |
+| `tax_document_line`, `tax_document_levy` | Per-line taxable amounts and per-line, per-jurisdiction rate and tax, normalized so filing and reconciliation can sum by jurisdiction in SQL. |
+
+Documents are **append-only**, enforced by database triggers, not just by convention: charged tax is a record, so
+changing it means issuing a new document. Amounts are unconstrained `NUMERIC`, so each currency keeps its exact
+minor-unit scale. Tests run against a real PostgreSQL 16 in Docker via Testcontainers.
+
 ## Modules
 
 | Module | What lives there | Depends on |
 |--------|------------------|------------|
 | `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding) and the provider SPI. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
 | `tax-provider-vertex` | `VertexTaxProvider`: the Vertex-style REST adapter, its wire model, token cache and WireMock tests. | `tax-core`, Jackson, JDK `HttpClient` |
-| `tax-service` | Spring Boot app: HTTP API, transaction lifecycle, persistence, provider wiring, resilience, metrics. | `tax-core`, Spring Boot |
+| `tax-service` | Spring Boot app: transaction lifecycle service, PostgreSQL persistence (Flyway, `JdbcClient`), provider wiring; later the HTTP API, resilience and metrics. | `tax-core`, Spring Boot, PostgreSQL |
 
 `tax-core` staying framework-free is enforced, not just intended: its `verifyFrameworkFree` task (part of
 `check`) fails the build if any `org.springframework` artifact reaches its runtime classpath. Provider adapters and
@@ -179,13 +234,17 @@ the tax math can then be unit-tested in milliseconds and reused outside Spring.
 
 ## Build and run
 
-Requires JDK 21. The Gradle wrapper downloads everything else.
+Requires JDK 21 and Docker (the `tax-service` tests start PostgreSQL with Testcontainers). The Gradle wrapper
+downloads everything else.
 
 ```bash
-./gradlew build                   # compile, detekt (incl. ktlint rules), unit + Spring tests
-./gradlew :tax-service:bootRun    # start the service on http://localhost:8080
+./gradlew build                       # compile, detekt (incl. ktlint rules), unit + Spring + PostgreSQL tests
+./gradlew :tax-service:bootTestRun    # start the service with a throwaway PostgreSQL container
 curl localhost:8080/actuator/health
 ```
+
+To run against your own database instead, set `TAX_DB_URL`, `TAX_DB_USERNAME` and `TAX_DB_PASSWORD` and use
+`./gradlew :tax-service:bootRun`; Flyway migrates the schema on startup.
 
 Only `health` (with Kubernetes-style `liveness`/`readiness` groups) and `info` are exposed over HTTP; tests
 assert that `env`, `beans` and `configprops` stay closed.
@@ -199,6 +258,8 @@ assert that `env`, `beans` and `configprops` stay closed.
   support for `tax-service`, both on the JUnit Platform.
 - **WireMock** (standalone jar, so its Jetty and Jackson stay shaded) stubs the remote provider in
   `tax-provider-vertex`'s tests.
+- **PostgreSQL + Flyway** for transactions, with **Testcontainers** (`@ServiceConnection`) so tests use the real
+  database engine and migrations rather than an in-memory stand-in.
 - **detekt** with the ktlint formatting rules; zero issues allowed. Overrides live in
   [`config/detekt/detekt.yml`](config/detekt/detekt.yml), each with its reason.
 - **GitHub Actions** runs `./gradlew build` on every push and pull request.
