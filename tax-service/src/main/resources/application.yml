@@ -3,6 +3,15 @@ spring:
     name: tax-engine
   main:
     banner-mode: off
+  # PostgreSQL holds tax transactions; Flyway applies db/migration on startup. Override with environment variables;
+  # there is deliberately no default password. Tests and `bootTestRun` get a throwaway database from Testcontainers.
+  datasource:
+    url: ${TAX_DB_URL:jdbc:postgresql://localhost:5432/tax_engine}
+    username: ${TAX_DB_USERNAME:tax_engine}
+    password: ${TAX_DB_PASSWORD:}
+  flyway:
+    # Fail on a migration that was edited after it ran instead of silently diverging from what is deployed.
+    validate-on-migrate: true
 
 server:
   port: 8080

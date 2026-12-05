@@ -8,10 +8,12 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.context.SpringBootTest.WebEnvironment
 import org.springframework.boot.test.web.client.TestRestTemplate
 import org.springframework.boot.test.web.client.getForEntity
+import org.springframework.context.annotation.Import
 import org.springframework.http.HttpStatus
 
 /** Boots the full application on a random port and checks the operational surface. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+@Import(TestcontainersConfiguration::class)
 class ActuatorEndpointsTest(
     @Autowired private val rest: TestRestTemplate,
 ) {
