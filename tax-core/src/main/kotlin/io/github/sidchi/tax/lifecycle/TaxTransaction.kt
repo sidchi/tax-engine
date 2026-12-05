@@ -150,10 +150,9 @@ public data class TaxTransaction(
         }
         val credit = RefundCalculator.credit(this, request)
         val issued = TaxRefund(refunds.size + 1, key, fingerprint, credit, now)
-        val withRefund = copy(refunds = refunds + issued)
-        val fullyRefunded = quote.lines.all { withRefund.refundableAmount(it.lineId)?.isZero == true }
-        val next = if (fullyRefunded) TransactionStatus.REFUNDED else TransactionStatus.PARTIALLY_REFUNDED
-        return withRefund.copy(status = next, updatedAt = now)
+        val partial = copy(refunds = refunds + issued, status = TransactionStatus.PARTIALLY_REFUNDED, updatedAt = now)
+        val fullyRefunded = quote.lines.all { partial.refundableAmount(it.lineId)?.isZero == true }
+        return if (fullyRefunded) partial.copy(status = TransactionStatus.REFUNDED) else partial
     }
 
     private fun transition(next: TransactionStatus, action: String, now: Instant): TaxTransaction {
