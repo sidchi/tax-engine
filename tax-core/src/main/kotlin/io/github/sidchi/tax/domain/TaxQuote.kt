@@ -77,4 +77,30 @@ public data class TaxQuote(
 
     /** The result for [lineId], or null if the quote has no such line. */
     public fun line(lineId: LineId): LineTax? = lines.firstOrNull { it.lineId == lineId }
+
+    /** Factories. */
+    public companion object {
+        /**
+         * A quote whose jurisdiction summary is derived from [lines]: tax and taxable amounts summed per
+         * jurisdiction and rate, in order of first appearance. Used by the calculator, by refund credits and when a
+         * stored quote is loaded back, so the summary is always built the same way.
+         */
+        public fun fromLines(
+            currency: Currency,
+            pricingMode: PricingMode,
+            rounding: RoundingPolicy,
+            lines: List<LineTax>,
+        ): TaxQuote = TaxQuote(currency, pricingMode, rounding, lines, summarize(lines, currency))
+
+        private fun summarize(lines: List<LineTax>, currency: Currency): List<JurisdictionTax> =
+            lines.flatMap { it.jurisdictions }
+                .groupBy { it.levy }
+                .map { (levy, taxes) ->
+                    JurisdictionTax(
+                        levy = levy,
+                        taxableAmount = taxes.map { it.taxableAmount }.sum(currency),
+                        tax = taxes.map { it.tax }.sum(currency),
+                    )
+                }
+    }
 }

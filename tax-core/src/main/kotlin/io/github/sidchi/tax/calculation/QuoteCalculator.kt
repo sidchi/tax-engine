@@ -56,13 +56,7 @@ public object QuoteCalculator {
             RoundingLevel.PER_INVOICE -> roundPerInvoice(drafts, mode)
         }
         val lines = drafts.zip(roundedTax) { draft, taxes -> draft.toLineTax(taxes, request.pricingMode) }
-        return TaxQuote(
-            currency = request.currency,
-            pricingMode = request.pricingMode,
-            rounding = request.rounding,
-            lines = lines,
-            jurisdictions = summarize(lines, request),
-        )
+        return TaxQuote.fromLines(request.currency, request.pricingMode, request.rounding, lines)
     }
 
     private fun validate(request: TaxRequest, rates: Map<LineId, List<JurisdictionRate>>) {
@@ -106,17 +100,6 @@ public object QuoteCalculator {
         }
         return result
     }
-
-    private fun summarize(lines: List<LineTax>, request: TaxRequest): List<JurisdictionTax> =
-        lines.flatMap { it.jurisdictions }
-            .groupBy { it.levy }
-            .map { (levy, taxes) ->
-                JurisdictionTax(
-                    levy = levy,
-                    taxableAmount = taxes.map { it.taxableAmount }.sum(request.currency),
-                    tax = taxes.map { it.tax }.sum(request.currency),
-                )
-            }
 
     /** A line with its rounded amount and exact, not yet rounded, tax per jurisdiction. */
     private class LineDraft(
