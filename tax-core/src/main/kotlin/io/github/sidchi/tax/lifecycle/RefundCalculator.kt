@@ -27,9 +27,10 @@ internal object RefundCalculator {
         val quote = transaction.quote
         val ledger = Ledger(transaction)
         val amounts: Map<LineId, Money> = when (request) {
-            RefundRequest.Full -> quote.lines
-                .associate { it.lineId to ledger.remaining(it) }
-                .filterValues { !it.isZero }
+            RefundRequest.Full ->
+                quote.lines
+                    .associate { it.lineId to ledger.remaining(it) }
+                    .filterValues { !it.isZero }
             is RefundRequest.Lines -> request.lines.associate { it.lineId to it.amount }
         }
         validate(transaction, amounts, ledger)
