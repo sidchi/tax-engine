@@ -11,8 +11,9 @@ or down.
 > data, and there are no real provider credentials anywhere.
 
 > **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, a
-> Vertex-style adapter tested against a WireMock stub, and the quote → commit → void/refund lifecycle persisted in
-> PostgreSQL. Resilience (timeouts, breakers, cached-rate fallback) is next. See [ROADMAP.md](ROADMAP.md).
+> Vertex-style adapter tested against a WireMock stub, the quote → commit → void/refund lifecycle persisted in
+> PostgreSQL, and resilience around providers (timeouts, retries, circuit breakers, a cached-rate fallback that
+> flags its quotes as estimated and reconciles them later). Subscription tax is next. See [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -212,7 +213,7 @@ through Spring's `JdbcClient`:
 
 | Table | Holds |
 |-------|-------|
-| `tax_transaction` | Header: idempotency key (unique), fingerprint, provider, status, currency, pricing and rounding policy, tax point date, optimistic-lock `version`. |
+| `tax_transaction` | Header: idempotency key (unique), fingerprint, provider, status, currency, pricing and rounding policy, whether the quote was `estimated`, tax point date, optimistic-lock `version`. |
 | `tax_document` | Document 0 is the quote; 1..n are refund credits with their own idempotency key and fingerprint. |
 | `tax_document_line`, `tax_document_levy` | Per-line taxable amounts and per-line, per-jurisdiction rate and tax, normalized so filing and reconciliation can sum by jurisdiction in SQL. |
 
@@ -220,13 +221,70 @@ Documents are **append-only**, enforced by database triggers, not just by conven
 changing it means issuing a new document. Amounts are unconstrained `NUMERIC`, so each currency keeps its exact
 minor-unit scale. Tests run against a real PostgreSQL 16 in Docker via Testcontainers.
 
+## Resilience
+
+A tax provider sits on the checkout path, so its outages become checkout outages unless the engine absorbs them.
+Everything here lives in `tax-core` (`io.github.sidchi.tax.resilience`) as plain decorators of the `TaxProvider`
+SPI, with no resilience library: the policies are small, and every one of them is tested against a fake clock.
+
+```
+TransactionService
+  └─ CachedRateFallbackProvider   provider unavailable → estimate from cached rates, flag it, queue it
+       └─ ResilientTaxProvider    per-attempt timeout · retries with full-jitter backoff · circuit breaker
+            └─ upstream provider  rule table, Vertex adapter, …
+Reconciler (scheduled) ──re-quotes queued estimates through ResilientTaxProvider, never through the fallback
+```
+
+**What counts as a failure.** The classification drives both retrying and the breaker:
+
+| Failure | Retried | Counts against the breaker |
+|---------|---------|----------------------------|
+| `Unavailable` (connection, 5xx, throttling, our own timeout) | yes | yes |
+| `InvalidResponse` (the answer doesn't add up) | no | yes |
+| `Rejected`, `UnsupportedAddress`, `RateNotAvailable` | no | no: the provider answered |
+
+A provider that keeps returning garbage trips the breaker exactly like one that is down, and an open breaker turns
+into `Unavailable`, which is what the fallback acts on. So "bad data" fails loudly at first and degrades to estimates
+only once it is clearly systemic.
+
+**Retries have a time budget**, not just an attempt count: a retry is only started if it could finish (backoff plus a
+full timeout) within `max-elapsed`. After a 2-second timeout there is no time for another, so the request goes
+straight to the fallback instead of making the customer wait 6 seconds.
+
+**The circuit breaker** is count-based over a sliding window, with a minimum number of calls before it acts and a
+half-open state that needs every trial call to succeed. Permits carry the breaker's generation, so a slow call that
+started before the circuit opened can't close it again when it finally returns.
+
+**The fallback fails closed.** It learns the levies (jurisdiction + rate) of every successful answer per address and
+product. During an outage it recalculates the request from those levies with the shared `QuoteCalculator` and
+returns a quote with `estimated = true`, but only if *every* line has a snapshot that is at most `max-age` old and from
+the same tax-point month (rate changes take effect at month or quarter boundaries). Anything else rethrows the
+original failure: an estimate built on a guess would be worse than a failed checkout.
+
+- The cache key includes the city, not just the postal code, because local rates follow city limits and ZIP codes
+  straddle them. Street lines are left out: they rarely change the rate, and leaving them out keeps personal data out
+  of the cache.
+- Zero-amount lines and estimated quotes are never learned from, so a free trial line can't teach "exempt" and
+  estimates can't feed on each other.
+- `estimated` is stored on the transaction (Flyway `V2`) and inherited by refund credits. The reconcile queue is in
+  memory and bounded, so a restart or a full queue can drop a *task*, but never the fact that tax was estimated:
+  reconciliation and filing can always find those transactions in the database.
+
+**Reconciliation** re-quotes queued estimates through the resilient provider and reports `Confirmed`, `Drifted`
+(with the signed difference), `Deferred` (still down; requeued) or `Abandoned` (refused, or out of attempts). It only
+reports: whether to absorb or adjust a drift is a business decision for the audit and reconciliation work (roadmap
+item 8).
+
+All settings are under `tax-engine.resilience` in `application.yml`; they bind straight onto the core policy types,
+so defaults and validation live in one place.
+
 ## Modules
 
 | Module | What lives there | Depends on |
 |--------|------------------|------------|
-| `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding) and the provider SPI. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
+| `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding), the provider SPI, the transaction lifecycle and the resilience decorators. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
 | `tax-provider-vertex` | `VertexTaxProvider`: the Vertex-style REST adapter, its wire model, token cache and WireMock tests. | `tax-core`, Jackson, JDK `HttpClient` |
-| `tax-service` | Spring Boot app: transaction lifecycle service, PostgreSQL persistence (Flyway, `JdbcClient`), provider wiring; later the HTTP API, resilience and metrics. | `tax-core`, Spring Boot, PostgreSQL |
+| `tax-service` | Spring Boot app: transaction lifecycle service, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job; later the HTTP API and metrics. | `tax-core`, Spring Boot, PostgreSQL |
 
 `tax-core` staying framework-free is enforced, not just intended: its `verifyFrameworkFree` task (part of
 `check`) fails the build if any `org.springframework` artifact reaches its runtime classpath. Provider adapters and

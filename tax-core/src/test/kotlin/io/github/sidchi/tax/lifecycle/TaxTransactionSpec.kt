@@ -112,6 +112,16 @@ class TaxTransactionSpec : FunSpec({
             val credit = refunded.refunds.single().credit
             credit.jurisdictions shouldContainExactly committed.quote.jurisdictions
             credit.subtotal shouldBe usd("119.99")
+            credit.estimated shouldBe false
+        }
+
+        test("a credit against an estimated quote is itself marked estimated") {
+            val estimated = committed.copy(quote = committed.quote.copy(estimated = true))
+
+            val credit = estimated.refund(key("r1"), lines(seat to "50.00"), later).refunds.single().credit
+
+            credit.estimated shouldBe true
+            credit.totalTax shouldBe usd("5.05")
         }
 
         test("a partial refund of one line credits that line's tax pro rata at the original rates") {

@@ -70,6 +70,7 @@ class JdbcTaxTransactionRepository(
                     "pricingMode" to quote.pricingMode.name,
                     "roundingLevel" to quote.rounding.level.name,
                     "roundingMode" to quote.rounding.mode.name,
+                    "estimated" to quote.estimated,
                     "transactionDate" to transaction.transactionDate,
                     "version" to transaction.version,
                     "createdAt" to transaction.createdAt.toTimestamp(),
@@ -169,7 +170,7 @@ class JdbcTaxTransactionRepository(
                     .map { it.toJurisdictionTax(header.currency) }
                 LineTax(LineId(line.lineId), Money(line.taxable, header.currency), jurisdictions)
             }
-            return TaxQuote.fromLines(header.currency, header.pricingMode, header.rounding, lineTaxes)
+            return TaxQuote.fromLines(header.currency, header.pricingMode, header.rounding, lineTaxes, header.estimated)
         }
 
         val refunds = documents.filter { it.documentNo != QUOTE_DOCUMENT }.map {
@@ -206,6 +207,7 @@ class JdbcTaxTransactionRepository(
         val currency: Currency,
         val pricingMode: PricingMode,
         val rounding: RoundingPolicy,
+        val estimated: Boolean,
         val transactionDate: LocalDate,
         val version: Long,
         val createdAt: Instant,
@@ -238,15 +240,15 @@ class JdbcTaxTransactionRepository(
 
         const val SELECT_HEADER = """
             SELECT id, idempotency_key, request_fingerprint, provider_id, status, currency, pricing_mode,
-                   rounding_level, rounding_mode, transaction_date, version, created_at, updated_at
+                   rounding_level, rounding_mode, estimated, transaction_date, version, created_at, updated_at
             FROM tax_transaction"""
 
         const val INSERT_HEADER = """
             INSERT INTO tax_transaction (id, idempotency_key, request_fingerprint, provider_id, status, currency,
-                                         pricing_mode, rounding_level, rounding_mode, transaction_date, version,
-                                         created_at, updated_at)
+                                         pricing_mode, rounding_level, rounding_mode, estimated, transaction_date,
+                                         version, created_at, updated_at)
             VALUES (:id, :key, :fingerprint, :provider, :status, :currency, :pricingMode, :roundingLevel,
-                    :roundingMode, :transactionDate, :version, :createdAt, :updatedAt)
+                    :roundingMode, :estimated, :transactionDate, :version, :createdAt, :updatedAt)
             ON CONFLICT (idempotency_key) DO NOTHING"""
 
         const val UPDATE_HEADER = """
@@ -297,6 +299,7 @@ class JdbcTaxTransactionRepository(
                     RoundingLevel.valueOf(rs.getString("rounding_level")),
                     RoundingMode.valueOf(rs.getString("rounding_mode")),
                 ),
+                estimated = rs.getBoolean("estimated"),
                 transactionDate = rs.getObject("transaction_date", LocalDate::class.java),
                 version = rs.getLong("version"),
                 createdAt = rs.instant("created_at"),

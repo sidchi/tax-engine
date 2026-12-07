@@ -29,3 +29,32 @@ management:
       # /actuator/health/liveness and /actuator/health/readiness for Kubernetes-style probes.
       probes:
         enabled: true
+
+# Resilience around the tax provider (see ResilienceProperties). The values below are the defaults, spelled out so
+# operators can see what they are tuning.
+tax-engine:
+  resilience:
+    # Longest a single provider call may take; adapters should set a shorter transport timeout of their own.
+    timeout: 2s
+    retry:
+      max-attempts: 3
+      initial-backoff: 100ms
+      max-backoff: 1s
+      multiplier: 2.0
+      # A retry is only started if it could finish within this budget for the whole call.
+      max-elapsed: 5s
+    circuit-breaker:
+      sliding-window-size: 20
+      minimum-calls: 10
+      failure-rate-threshold: 0.5
+      open-duration: 30s
+      half-open-trial-calls: 3
+    fallback:
+      # Estimate from cached rates while the provider is unavailable. Turning it off makes those checkouts fail.
+      enabled: true
+      max-age: 7d
+      cache-size: 10000
+      queue-capacity: 10000
+      reconcile-interval: 1m
+      reconcile-batch-size: 100
+      reconcile-max-attempts: 10

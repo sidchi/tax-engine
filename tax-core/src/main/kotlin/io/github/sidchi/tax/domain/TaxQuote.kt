@@ -43,6 +43,10 @@ public data class LineTax(
  * Every amount is at currency precision, and the quote is internally consistent by construction: line tax adds up to
  * [totalTax], and so does the per-jurisdiction summary in [jurisdictions], whatever the [rounding] level. That
  * invariant is what lets a later partial refund reverse exactly the tax that was charged on the refunded lines.
+ *
+ * An [estimated] quote was not calculated by the provider for this request: the provider was unavailable and the
+ * engine applied rates it had cached from earlier answers for the same address and product. The money math is the
+ * same, but the jurisdictions and rates have not been confirmed, so the quote is queued for reconciliation.
  */
 public data class TaxQuote(
     /** Currency of every amount in the quote. */
@@ -55,6 +59,8 @@ public data class TaxQuote(
     public val lines: List<LineTax>,
     /** Tax summed by jurisdiction and rate, in order of first appearance; this is what gets filed. */
     public val jurisdictions: List<JurisdictionTax>,
+    /** True when the rates came from the cached-rate fallback rather than from the provider; see the class docs. */
+    public val estimated: Boolean = false,
 ) {
     /** Sum of the lines' net-of-tax amounts. */
     public val subtotal: Money = lines.map { it.taxableAmount }.sum(currency)
@@ -90,7 +96,8 @@ public data class TaxQuote(
             pricingMode: PricingMode,
             rounding: RoundingPolicy,
             lines: List<LineTax>,
-        ): TaxQuote = TaxQuote(currency, pricingMode, rounding, lines, summarize(lines, currency))
+            estimated: Boolean = false,
+        ): TaxQuote = TaxQuote(currency, pricingMode, rounding, lines, summarize(lines, currency), estimated)
 
         private fun summarize(lines: List<LineTax>, currency: Currency): List<JurisdictionTax> =
             lines.flatMap { it.jurisdictions }
