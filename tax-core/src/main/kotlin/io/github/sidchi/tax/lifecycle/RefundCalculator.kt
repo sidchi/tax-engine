@@ -37,7 +37,8 @@ internal object RefundCalculator {
         val lines = quote.lines
             .filter { it.lineId in amounts }
             .map { creditLine(it, amounts.getValue(it.lineId), ledger, quote) }
-        return TaxQuote.fromLines(quote.currency, quote.pricingMode, quote.rounding, lines)
+        // A credit against an estimated quote reverses estimated tax, so it is just as unconfirmed.
+        return TaxQuote.fromLines(quote.currency, quote.pricingMode, quote.rounding, lines, quote.estimated)
     }
 
     private fun validate(transaction: TaxTransaction, amounts: Map<LineId, Money>, ledger: Ledger) {
