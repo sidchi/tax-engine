@@ -50,20 +50,21 @@ public enum class BillingInterval(
     public val months: Long,
 ) {
     /** Every month. */
-    MONTHLY(1),
+    MONTHLY(months = 1),
 
     /** Every three months. */
-    QUARTERLY(3),
+    QUARTERLY(months = 3),
 
     /** Every year. */
-    ANNUAL(12),
+    ANNUAL(months = 12),
 }
 
 /**
  * The sequence of service periods of a subscription, anchored on the day it started paying.
  *
  * Every period is computed from the [anchor], never from the previous period. Chaining would let a short month move
- * the billing day permanently (31 Jan → 28 Feb → 28 Mar); computing from the anchor gives 31 Jan → 28 Feb → 31 Mar.
+ * the billing day permanently (31 Jan → 28 Feb → 28 Mar); computing from the anchor gives 31 Jan → 28 Feb → 31
+     * Mar.
  *
  * A trial that converts to paid starts a new cycle anchored on the conversion date.
  */
