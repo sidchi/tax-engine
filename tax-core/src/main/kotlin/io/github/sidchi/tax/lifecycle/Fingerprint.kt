@@ -1,11 +1,9 @@
 package io.github.sidchi.tax.lifecycle
 
-import io.github.sidchi.tax.domain.Address
-import io.github.sidchi.tax.domain.Discount
-import io.github.sidchi.tax.domain.Money
 import io.github.sidchi.tax.domain.TaxRequest
-import java.math.BigDecimal
-import java.security.MessageDigest
+import io.github.sidchi.tax.subscription.AddressCorrection
+import io.github.sidchi.tax.subscription.ChangeRequest
+import io.github.sidchi.tax.subscription.PlanChange
 
 /**
  * A SHA-256 digest of a request's *meaning*, used to tell an idempotent retry (same key, same request) from a reused
@@ -33,10 +31,13 @@ public value class Fingerprint(
         private val HEX = Regex("[0-9a-f]{64}")
 
         /** Fingerprint of a quote request. */
-        public fun of(request: TaxRequest): Fingerprint = digest(canonical(request))
+        public fun of(request: TaxRequest): Fingerprint = Fingerprint(sha256Hex(canonical(request)))
 
         /** Fingerprint of a refund request. */
-        public fun of(refund: RefundRequest): Fingerprint = digest(canonical(refund))
+        public fun of(refund: RefundRequest): Fingerprint = Fingerprint(sha256Hex(canonical(refund)))
+
+        /** Fingerprint of a subscription change. */
+        public fun of(change: ChangeRequest): Fingerprint = Fingerprint(sha256Hex(canonical(change)))
 
         /** The canonical text the request fingerprint is taken over; exposed for tests and debugging. */
         internal fun canonical(request: TaxRequest): String = buildString {
@@ -47,13 +48,7 @@ public value class Fingerprint(
             appendField("rounding", "${request.rounding.level}/${request.rounding.mode}")
             appendField("shipTo", request.shipTo?.canonical())
             appendField("billTo", request.billTo?.canonical())
-            request.lines.forEach { line ->
-                appendField("line", line.id.value)
-                appendField("code", line.taxCode.value)
-                appendField("price", line.unitPrice.canonical())
-                appendField("qty", line.quantity.canonical())
-                line.discounts.forEach { appendField("discount", it.canonical()) }
-            }
+            request.lines.forEach { appendTaxableLine(it) }
         }
 
         /** The canonical text the refund fingerprint is taken over. */
@@ -68,28 +63,24 @@ public value class Fingerprint(
             }
         }
 
-        private fun digest(text: String): Fingerprint {
-            val bytes = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
-            return Fingerprint(bytes.joinToString("") { "%02x".format(it) })
+        /** The canonical text the change fingerprint is taken over. */
+        internal fun canonical(change: ChangeRequest): String = buildString {
+            val terms = change.terms
+            appendField("v", "1")
+            appendField("currency", terms.currency.currencyCode)
+            appendField("pricing", terms.pricingMode.name)
+            appendField("rounding", "${terms.rounding.level}/${terms.rounding.mode}")
+            appendField("shipTo", terms.shipTo?.canonical())
+            appendField("billTo", terms.billTo?.canonical())
+            when (change) {
+                is AddressCorrection -> appendField("correct", change.transactionId.toString())
+                is PlanChange -> {
+                    appendField("period", "${change.period.start}/${change.period.end}")
+                    appendField("effective", change.effectiveDate.toString())
+                    change.end.map { it.value }.sorted().forEach { appendField("end", it) }
+                    change.start.forEach { appendTaxableLine(it) }
+                }
+            }
         }
-
-        /** `name=length:value;`, so no value can be crafted to look like another field. Null is `name=~;`. */
-        private fun StringBuilder.appendField(name: String, value: String?) {
-            append(name).append('=')
-            if (value == null) append('~') else append(value.length).append(':').append(value)
-            append(';')
-        }
-
-        private fun BigDecimal.canonical(): String = stripTrailingZeros().toPlainString()
-
-        private fun Money.canonical(): String = "${amount.canonical()} ${currency.currencyCode}"
-
-        private fun Discount.canonical(): String = when (this) {
-            is Discount.Fixed -> "fixed:${amount.canonical()}"
-            is Discount.Percentage -> "pct:${fraction.canonical()}"
-        }
-
-        private fun Address.canonical(): String =
-            listOf(line1, line2, city, region, postalCode, country.value).joinToString("\u001f") { it ?: "" }
     }
 }
