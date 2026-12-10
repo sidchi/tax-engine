@@ -12,8 +12,9 @@ or down.
 
 > **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, a
 > Vertex-style adapter tested against a WireMock stub, the quote → commit → void/refund lifecycle persisted in
-> PostgreSQL, and resilience around providers (timeouts, retries, circuit breakers, a cached-rate fallback that
-> flags its quotes as estimated and reconciles them later). Subscription tax is next. See [ROADMAP.md](ROADMAP.md).
+> PostgreSQL, resilience around providers (timeouts, retries, circuit breakers, a flagged cached-rate fallback with
+> reconciliation), and subscription tax (renewals, proration and credits, address changes, trial conversion). Audit
+> and reconciliation reports are next. See [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -278,13 +279,61 @@ item 8).
 All settings are under `tax-engine.resilience` in `application.yml`; they bind straight onto the core policy types,
 so defaults and validation live in one place.
 
+## Subscription tax
+
+The billing system owns subscriptions: plans, prices, periods and addresses. The engine keeps only a **charge
+ledger** (which transaction line paid for which item and which days), which is what it needs to change a subscription
+correctly later. Rules are pure functions in `tax-core` (`io.github.sidchi.tax.subscription`); `tax-service` persists
+the ledger and drives the transaction lifecycle.
+
+| Event | Call | Tax effect |
+|-------|------|------------|
+| First invoice or renewal | `bill(BillingRequest)` | An ordinary transaction, taxed at the tax point's rates and the current address. Commit or void it as usual. |
+| Upgrade, downgrade, add-on, seat change, cancellation | `quote(PlanChange)`, then `commit` or `abandon` | Credits the unused days of the old items from their committed transactions; charges the new items for the rest of the period. |
+| Customer moved | none | The next invoice or change carries the new address. Past tax stays where it was charged. |
+| Address was wrong when billed | `quote(AddressCorrection)`, then `commit` | Credits the invoice and charges it again at the right address, **as of the original tax point**. |
+| Trial converts | `bill` the first paid period | `BillingCycle` re-anchors on the conversion date, so that day's rates and address apply. A free trial invoiced at 0.00 never blocks an early conversion. |
+
+**Credits reverse, charges calculate.** For an upgrade on 16 April, 15 of 30 days are unused (sample rates):
+
+```
+                        amount    state 6.5%   city 3.7%    total
+credit  old plan 20.00  -10.00        -0.65        -0.37   -11.02   from the April transaction's own levies
+charge  new plan 50.00   25.00         1.63         0.93    27.56   quoted on 16 April
+                                                  net due    16.54
+```
+
+If the customer had moved outside the city before upgrading, the credit would still come out of the city it was
+charged for, while the new charge would owe state tax only (net 15.61). A downgrade makes the net negative.
+
+Design choices worth knowing:
+
+- **A change is two-phase, like a sale.** Quoting previews the credits by running the real refund calculation without
+  saving it; credit memos are issued only on commit. A failed upgrade payment is an `abandon`, which leaves nothing
+  to reverse.
+- **Commit is a resumable saga, not a big transaction.** It claims the change (`QUOTED → APPLYING`), commits the new
+  charge, issues each credit under one refund key per change, then marks the replaced charges. Every step is
+  idempotent, so calling `commit` again finishes a half-done one. Credits are capped at what is still refundable, so
+  a goodwill refund issued in between cannot wedge the change.
+- **Proration is by calendar day** and rounds once (`amount × unused days / days`), measured against the days the
+  charge being credited paid for, so a second change in a period prorates the first change's charge.
+- **Billing periods come from the anchor**, not from the previous period: 31 Jan → 28 Feb → 31 Mar.
+- **Optimistic concurrency per subscription.** Every ledger write is a compare-and-set on a revision, so two
+  concurrent renewals or upgrades cannot both be planned from the same state; at most one change per subscription is
+  open, also enforced by a partial unique index.
+- **Fail closed.** An unpaid invoice, a period never billed, an item billed twice or a renewal already invoiced in
+  advance stops the operation with a typed `SubscriptionException`.
+
+Known limit: a change covers one billing period. A renewal already invoiced in advance has to be voided or credited
+first.
+
 ## Modules
 
 | Module | What lives there | Depends on |
 |--------|------------------|------------|
-| `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding), the provider SPI, the transaction lifecycle and the resilience decorators. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
+| `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding), the provider SPI, the transaction lifecycle, the subscription rules and the resilience decorators. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
 | `tax-provider-vertex` | `VertexTaxProvider`: the Vertex-style REST adapter, its wire model, token cache and WireMock tests. | `tax-core`, Jackson, JDK `HttpClient` |
-| `tax-service` | Spring Boot app: transaction lifecycle service, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job; later the HTTP API and metrics. | `tax-core`, Spring Boot, PostgreSQL |
+| `tax-service` | Spring Boot app: transaction lifecycle and subscription services, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job; later the HTTP API and metrics. | `tax-core`, Spring Boot, PostgreSQL |
 
 `tax-core` staying framework-free is enforced, not just intended: its `verifyFrameworkFree` task (part of
 `check`) fails the build if any `org.springframework` artifact reaches its runtime classpath. Provider adapters and
