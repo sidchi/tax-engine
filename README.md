@@ -324,8 +324,8 @@ Design choices worth knowing:
 - **Fail closed.** An unpaid invoice, a period never billed, an item billed twice or a renewal already invoiced in
   advance stops the operation with a typed `SubscriptionException`.
 
-Known limits: one billing period per change (a renewal invoiced in advance must be voided or credited first), and no
-reapplication of the original invoice's discounts to a corrected charge, which is re-billed at its net amounts.
+Known limit: a change covers one billing period. A renewal already invoiced in advance has to be voided or credited
+first.
 
 ## Modules
 
