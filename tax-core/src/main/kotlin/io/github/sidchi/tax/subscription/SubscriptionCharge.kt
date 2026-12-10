@@ -45,7 +45,9 @@ public data class SubscriptionCharge(
             items: List<TaxableLine>,
             service: ServicePeriod,
         ): List<SubscriptionCharge> = items.map { item ->
-            val line = checkNotNull(transaction.quote.line(item.id)) { "Transaction ${transaction.id} lacks ${item.id}" }
+            val line = checkNotNull(transaction.quote.line(item.id)) {
+                "Transaction ${transaction.id} lacks ${item.id}"
+            }
             val amount = when (transaction.quote.pricingMode) {
                 PricingMode.TAX_EXCLUSIVE -> line.taxableAmount
                 PricingMode.TAX_INCLUSIVE -> line.total

@@ -63,8 +63,8 @@ public enum class BillingInterval(
  * The sequence of service periods of a subscription, anchored on the day it started paying.
  *
  * Every period is computed from the [anchor], never from the previous period. Chaining would let a short month move
- * the billing day permanently (31 Jan → 28 Feb → 28 Mar); computing from the anchor gives 31 Jan → 28 Feb → 31
-     * Mar.
+ * the billing day permanently (31 Jan → 28 Feb → 28 Mar); computing from the anchor gives
+ * 31 Jan → 28 Feb → 31 Mar.
  *
  * A trial that converts to paid starts a new cycle anchored on the conversion date.
  */
