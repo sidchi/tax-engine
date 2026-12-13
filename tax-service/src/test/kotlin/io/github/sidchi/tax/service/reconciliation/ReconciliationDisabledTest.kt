@@ -1,7 +1,7 @@
 package io.github.sidchi.tax.service.reconciliation
 
 import io.github.sidchi.tax.service.TestcontainersConfiguration
-import io.kotest.matchers.collections.shouldBeEmpty
+import io.kotest.matchers.maps.shouldBeEmpty
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
