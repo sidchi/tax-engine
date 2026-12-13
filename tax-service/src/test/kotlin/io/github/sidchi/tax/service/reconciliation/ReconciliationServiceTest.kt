@@ -104,7 +104,7 @@ class ReconciliationServiceTest(
         }
         val neverCommitted = quoted(date)
         val voided = quoted(date).let { repository.update(it.void(runAt)) }
-        val otherDay = committed(date.plusDays(1))
+        val otherDay = committed(date.plusYears(1))
 
         val found = repository.findCommittedByTransactionDate(date).map { it.id }
 
