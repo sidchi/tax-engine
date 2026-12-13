@@ -1,6 +1,7 @@
 package io.github.sidchi.tax.service.reconciliation
 
 import io.github.sidchi.tax.domain.LineId
+import io.github.sidchi.tax.domain.Money
 import io.github.sidchi.tax.lifecycle.Fingerprint
 import io.github.sidchi.tax.lifecycle.IdempotencyKey
 import io.github.sidchi.tax.lifecycle.LineRefund
@@ -82,14 +83,15 @@ class ReconciliationServiceTest(
         return transaction
     }
 
-    /** A committed transaction on [date]: 100.00 + 19.99 of sample tax, 12.12 USD. */
+    /** A committed transaction on [date]: 100.00 + 19.99 of sample-rate USD tax. */
     private fun committed(date: LocalDate, estimated: Boolean = false): TaxTransaction =
         repository.update(quoted(date, estimated).let { it.commit(created.plusSeconds(60)) })
 
     private fun ProviderRecord.on(date: LocalDate) = apply { ledger.add(date, this) }
 
-    private fun record(transaction: TaxTransaction, tax: String = "12.12") =
-        ProviderRecord(transaction.id, providerId, usd(tax))
+    /** What a provider that agrees with the engine would hold: the transaction's net tax, unless told otherwise. */
+    private fun record(transaction: TaxTransaction, tax: Money = transaction.netTax) =
+        ProviderRecord(transaction.id, providerId, tax)
 
     @Test
     fun `finds only committed transactions of the date, including ones refunded since`() {
@@ -124,7 +126,7 @@ class ReconciliationServiceTest(
 
         report.isClean shouldBe true
         report.matchedCount shouldBe 2
-        report.totals.single().committed shouldBe usd("24.24")
+        report.totals.single().committed shouldBe a.netTax + b.netTax
         alerts.shouldBeEmpty()
         reports.findLatest(providerId, date) shouldBe report
     }
@@ -134,7 +136,7 @@ class ReconciliationServiceTest(
         val date = LocalDate.of(2031, 2, 3)
         val missing = committed(date)
         val different = committed(date)
-        record(different, "12.00").on(date)
+        record(different, different.netTax - usd("0.12")).on(date)
         val stranger = ProviderRecord(TransactionId.random(), providerId, usd("1.00")).on(date)
 
         val report = serviceAt().reconcile(providerId, date)
@@ -164,11 +166,11 @@ class ReconciliationServiceTest(
                 it.refund(IdempotencyKey("r"), RefundRequest.Lines(listOf(LineRefund(seat, usd("50.00")))), runAt)
             },
         )
-        record(refunded, "7.07").on(date)
+        record(refunded).on(date)
 
         val report = serviceAt().reconcile(providerId, date)
 
-        refunded.netTax shouldBe usd("7.07")
+        refunded.netTax shouldBe refunded.quote.totalTax - refunded.refundedTax
         report.isClean shouldBe true
         alerts.shouldBeEmpty()
     }
@@ -177,7 +179,7 @@ class ReconciliationServiceTest(
     fun `a difference on an estimate is only a warning`() {
         val date = LocalDate.of(2031, 2, 5)
         val estimate = committed(date, estimated = true)
-        record(estimate, "17.12").on(date)
+        record(estimate, estimate.netTax + usd("5.00")).on(date)
 
         val report = serviceAt().reconcile(providerId, date)
 
@@ -189,7 +191,7 @@ class ReconciliationServiceTest(
     fun `a voided transaction the provider still holds is reported as not committed here`() {
         val date = LocalDate.of(2031, 2, 6)
         val voided = repository.update(committed(date).void(runAt))
-        record(voided).on(date)
+        record(voided, voided.quote.totalTax).on(date)
 
         val report = serviceAt().reconcile(providerId, date)
 
@@ -200,7 +202,8 @@ class ReconciliationServiceTest(
     @Test
     fun `a tolerance setting is honoured`() {
         val date = LocalDate.of(2031, 2, 7)
-        record(committed(date), "12.13").on(date)
+        val tx = committed(date)
+        record(tx, tx.netTax + usd("0.01")).on(date)
         val lenient = ReconciliationSettings(tolerance = Tolerance(1))
 
         serviceAt().reconcile(providerId, date).isClean shouldBe false
