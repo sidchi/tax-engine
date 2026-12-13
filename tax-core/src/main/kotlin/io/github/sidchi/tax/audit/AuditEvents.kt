@@ -77,6 +77,7 @@ public object AuditEvents {
         else -> throw IllegalArgumentException("$this is not a commit or a void")
     }
 
+    @Suppress("LongParameterList") // one parameter per varying field of the draft; always called positionally
     private fun draft(
         transaction: TaxTransaction,
         type: AuditEventType,

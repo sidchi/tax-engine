@@ -21,6 +21,10 @@ import java.util.Currency
 public object ProviderRecordsCsv {
     private const val HEADER = "transaction_id,provider_id,currency,net_tax"
     private const val COLUMNS = 4
+    private const val ID = 0
+    private const val PROVIDER = 1
+    private const val CURRENCY = 2
+    private const val TAX = 3
 
     /** Parses [csv]. */
     public fun parse(csv: String): List<ProviderRecord> {
@@ -38,11 +42,10 @@ public object ProviderRecordsCsv {
     private fun parseLine(line: String): ProviderRecord {
         val fields = line.split(',').map { it.trim() }
         require(fields.size == COLUMNS) { "Expected $COLUMNS fields but found ${fields.size}" }
-        val (id, provider, currency, tax) = fields
         return ProviderRecord(
-            transactionId = TransactionId.parse(id),
-            providerId = ProviderId(provider),
-            netTax = Money(BigDecimal(tax), Currency.getInstance(currency)),
+            transactionId = TransactionId.parse(fields[ID]),
+            providerId = ProviderId(fields[PROVIDER]),
+            netTax = Money(BigDecimal(fields[TAX]), Currency.getInstance(fields[CURRENCY])),
         )
     }
 }
