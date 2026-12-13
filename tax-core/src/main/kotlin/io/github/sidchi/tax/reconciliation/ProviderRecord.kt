@@ -26,7 +26,7 @@ public data class ProviderRecord(
  * Implementations return everything the provider holds for transactions whose tax point date is [date], including
  * records the engine knows nothing about (that is what reconciliation is for).
  */
-public interface ProviderLedger {
+public fun interface ProviderLedger {
     /** The provider's records for [providerId] with tax point date [date]. */
     public fun records(providerId: ProviderId, date: LocalDate): List<ProviderRecord>
 }

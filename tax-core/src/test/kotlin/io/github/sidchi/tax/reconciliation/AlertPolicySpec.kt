@@ -84,8 +84,8 @@ class AlertPolicySpec : FunSpec({
         alert.providerId shouldBe ProviderId("rule-table")
         alert.taxDate shouldBe LocalDate.of(2026, 1, 15)
         alert.mismatches.size shouldBe 3
-        alert.summary shouldContain "3 of 10 committed transactions"
-        alert.summary shouldContain "rule-table on 2026-01-15"
+        alert.summary shouldContain "3 mismatches for rule-table on 2026-01-15"
+        alert.summary shouldContain "10 committed transactions"
         alert.summary shouldContain "2 AMOUNT_DIFFERS"
         alert.summary shouldContain "1 MISSING_AT_PROVIDER"
         alert.summary shouldNotContain missing.transactionId.toString()

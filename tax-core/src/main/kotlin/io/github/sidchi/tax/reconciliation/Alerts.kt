@@ -62,12 +62,13 @@ public class AlertPolicy(
         if (report.isClean) return null
         val severity = report.mismatches.maxOf { severity(it) }
         val kinds = report.countsByKind().entries.joinToString(", ") { "${it.value} ${it.key}" }
+        val noun = if (report.mismatches.size == 1) "mismatch" else "mismatches"
         return ReconciliationAlert(
             severity = severity,
             providerId = report.providerId,
             taxDate = report.taxDate,
-            summary = "${report.mismatches.size} of ${report.committedCount} committed transactions for " +
-                "${report.providerId} on ${report.taxDate} do not reconcile: $kinds",
+            summary = "${report.mismatches.size} $noun for ${report.providerId} on ${report.taxDate} " +
+                "(${report.committedCount} committed transactions, ${report.providerCount} provider records): $kinds",
             mismatches = report.mismatches,
         )
     }
