@@ -13,8 +13,9 @@ or down.
 > **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, a
 > Vertex-style adapter tested against a WireMock stub, the quote → commit → void/refund lifecycle persisted in
 > PostgreSQL, resilience around providers (timeouts, retries, circuit breakers, a flagged cached-rate fallback with
-> reconciliation), and subscription tax (renewals, proration and credits, address changes, trial conversion). Audit
-> and reconciliation reports are next. See [ROADMAP.md](ROADMAP.md).
+> reconciliation), subscription tax (renewals, proration and credits, address changes, trial conversion), and an audit
+> log with daily reconciliation against the provider's records. The HTTP API and ops tooling are next. See
+> [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -273,8 +274,8 @@ original failure: an estimate built on a guess would be worse than a failed chec
 
 **Reconciliation** re-quotes queued estimates through the resilient provider and reports `Confirmed`, `Drifted`
 (with the signed difference), `Deferred` (still down; requeued) or `Abandoned` (refused, or out of attempts). It only
-reports: whether to absorb or adjust a drift is a business decision for the audit and reconciliation work (roadmap
-item 8).
+reports: whether to absorb or adjust a drift is a business decision, and what a person gets told about it is the
+job of the daily reconciliation below.
 
 All settings are under `tax-engine.resilience` in `application.yml`; they bind straight onto the core policy types,
 so defaults and validation live in one place.
@@ -327,13 +328,86 @@ Design choices worth knowing:
 Known limit: a change covers one billing period. A renewal already invoiced in advance has to be voided or credited
 first.
 
+## Audit and reconciliation
+
+Two questions come up months after a sale: *what exactly happened to this transaction?* and *does the tax we
+charged match what the provider will report?* Both are answered from records, not from current state.
+
+### Audit log
+
+Every quote, commit, void and refund writes an event to `tax_audit_event`: transaction, event type, status before and
+after, provider, the tax concerned (the quote's total, or the amount a refund credited), whether it was an estimate,
+the refund's sequence and idempotency key, and when. Events hold identifiers and amounts only, never addresses or
+request bodies, so the log can be exported without becoming a second copy of customer data.
+
+- **Atomic with the change.** Events are *derived* from the state transition (`AuditEvents`) and written by
+  `JdbcTaxTransactionRepository` in the same database transaction as the change. A writer cannot forget to log, and a
+  rolled-back change leaves no event. `JdbcAuditLog.append` demands an existing transaction
+  (`Propagation.MANDATORY`) to keep it that way. Idempotent replays change nothing, so they log nothing.
+- **Append-only.** Triggers reject `UPDATE`, `DELETE` and `TRUNCATE` on audit rows.
+- **Tamper-evident.** Triggers stop mistakes, not someone with the table owner's rights, so each event also commits
+  to the one before it: `hash = SHA-256(previous hash, event number, every field)` (`AuditChain`). Editing or removing
+  an event in the middle breaks the chain from that point on, and `JdbcAuditLog.verify(id)` recomputes it and names
+  the first bad event. The test suite does exactly that edit with the triggers disabled and shows it being caught.
+  A *truncated tail* is only detectable against a head hash kept somewhere the database owner cannot write
+  (a log stream or a write-once bucket); shipping heads there is an operational step, not built here.
+- Transactions that predate the migration have no trail until their next change.
+
+### Daily reconciliation
+
+`ReconciliationService` compares, for one provider and one tax point date, the **net tax** (committed minus refunds)
+of every committed transaction with the provider's own records, which come from a `ProviderLedger`:
+
+| Mismatch | Meaning |
+|----------|---------|
+| `AMOUNT_DIFFERS` | Same transaction, same currency, different net tax (beyond the configured tolerance) |
+| `CURRENCY_DIFFERS` | Both have it, in different currencies |
+| `MISSING_AT_PROVIDER` | We committed it; the provider has no record, so it would go unreported |
+| `NOT_COMMITTED_LOCALLY` | The provider has a record we do not count as committed (voided, never committed, unknown) |
+| `DUPLICATE_AT_PROVIDER` | The provider holds several records for it, so its tax would be reported twice |
+
+The comparison is a pure function (`Reconciliation.compare`), so the scheduled run, a re-run and a test agree. Each
+run is stored (`reconciliation_run`, `_total`, `_mismatch`; append-only) so "what did we know about 12 January,
+and when" can be answered; re-running adds a run rather than replacing one. Totals are kept per currency.
+
+**Alerts** (`AlertPolicy`): a missing, unexpected or duplicated record, or a currency disagreement, is always
+`CRITICAL` (tax is wrong in kind). An amount difference is `CRITICAL` above `critical-minor-units` of the
+transaction's currency and a `WARNING` below it. A difference on an *estimated* quote (see Resilience) is only a
+warning, since it is expected until the estimate is reconciled. Alerts go to an `AlertSink`; the default logs them
+(`ERROR`/`WARN`, ids and amounts only) and an application can supply a chat or pager sink. A run that cannot complete
+raises its own `CRITICAL` alert: silence from the job must never read as "everything matched".
+
+Providers' records arrive however the provider delivers them. `ProviderLedger` is the seam; `InMemoryProviderLedger`
+and `ProviderRecordsCsv` (a plain export with `transaction_id,provider_id,currency,net_tax`) cover tests and loading a
+downloaded report. Join key: the engine's transaction id, which providers must be given as their document number.
+
+```yaml
+tax-engine:
+  reconciliation:
+    enabled: true                  # needs a ProviderLedger bean; startup fails clearly without one
+    cron: "0 30 2 * * *"           # UTC; reconciles the previous day
+    tolerance-minor-units: 0       # 0 = exact agreement
+    critical-minor-units: 100      # amount differences above one dollar are critical
+```
+
+Trade-offs worth discussing:
+
+- **Net tax, not events.** Comparing net tax per transaction is robust to the provider recording a refund as a credit
+  document or as an amended original; comparing event streams would not be.
+- **A report is a point in time.** A refund issued after the run changes the engine's net tax. The stored run says
+  what was true when it ran; the audit log says what changed since.
+- **Whole transactions per day are loaded.** Fine for the volumes here; at scale the engine side becomes an SQL
+  aggregate by transaction and only mismatching rows are loaded in full.
+- **Tolerance is a conscious choice.** Zero by default: a one-cent drift usually means two rounding policies
+  disagree, which is a bug to find, not noise to hide.
+
 ## Modules
 
 | Module | What lives there | Depends on |
 |--------|------------------|------------|
-| `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding), the provider SPI, the transaction lifecycle, the subscription rules and the resilience decorators. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
+| `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding), the provider SPI, the transaction lifecycle, the subscription rules, the resilience decorators, and the audit chain and reconciliation logic. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
 | `tax-provider-vertex` | `VertexTaxProvider`: the Vertex-style REST adapter, its wire model, token cache and WireMock tests. | `tax-core`, Jackson, JDK `HttpClient` |
-| `tax-service` | Spring Boot app: transaction lifecycle and subscription services, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job; later the HTTP API and metrics. | `tax-core`, Spring Boot, PostgreSQL |
+| `tax-service` | Spring Boot app: transaction lifecycle and subscription services, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job, the audit log and daily reconciliation; later the HTTP API and metrics. | `tax-core`, Spring Boot, PostgreSQL |
 
 `tax-core` staying framework-free is enforced, not just intended: its `verifyFrameworkFree` task (part of
 `check`) fails the build if any `org.springframework` artifact reaches its runtime classpath. Provider adapters and
