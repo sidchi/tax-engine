@@ -58,3 +58,14 @@ tax-engine:
       reconcile-interval: 1m
       reconcile-batch-size: 100
       reconcile-max-attempts: 10
+
+  # Daily reconciliation of committed tax against the provider's own records (see ReconciliationProperties). Off by
+  # default: enabling it requires the application to provide a ProviderLedger bean.
+  reconciliation:
+    enabled: false
+    # 02:30 UTC, reconciling the previous day.
+    cron: "0 30 2 * * *"
+    # Per-transaction difference (minor units of the currency) still counted as a match; 0 demands exact agreement.
+    tolerance-minor-units: 0
+    # Amount differences above this many minor units are critical alerts; smaller ones are warnings.
+    critical-minor-units: 100

@@ -1,5 +1,6 @@
 package io.github.sidchi.tax.service.lifecycle
 
+import io.github.sidchi.tax.audit.AuditEvents
 import io.github.sidchi.tax.domain.CountryCode
 import io.github.sidchi.tax.domain.Jurisdiction
 import io.github.sidchi.tax.domain.JurisdictionLevel
@@ -20,6 +21,7 @@ import io.github.sidchi.tax.lifecycle.TaxTransaction
 import io.github.sidchi.tax.lifecycle.TransactionId
 import io.github.sidchi.tax.lifecycle.TransactionStatus
 import io.github.sidchi.tax.provider.ProviderId
+import io.github.sidchi.tax.service.audit.JdbcAuditLog
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -40,10 +42,14 @@ import java.util.UUID
  *
  * Plain SQL instead of JPA: the aggregate is immutable and documents are append-only, so there is no dirty
  * checking to gain, and the exact statements (an `ON CONFLICT` insert, a version-guarded update) are the point.
+ *
+ * Every write also appends its audit events ([AuditEvents]) to the [JdbcAuditLog] inside the same database
+ * transaction, so nothing can change a transaction without leaving a record, and a rolled-back change leaves none.
  */
 @Repository
 class JdbcTaxTransactionRepository(
     private val jdbc: JdbcClient,
+    private val audit: JdbcAuditLog,
 ) : TaxTransactionRepository {
     @Transactional(readOnly = true)
     override fun findById(id: TransactionId): TaxTransaction? =
@@ -54,6 +60,14 @@ class JdbcTaxTransactionRepository(
     override fun findByIdempotencyKey(key: IdempotencyKey): TaxTransaction? =
         jdbc.sql("$SELECT_HEADER WHERE idempotency_key = :value").param("value", key.value).query(headerMapper)
             .optional().map(::load).orElse(null)
+
+    @Transactional(readOnly = true)
+    override fun findCommittedByTransactionDate(date: LocalDate): List<TaxTransaction> =
+        jdbc.sql(SELECT_COMMITTED_ON_DATE)
+            .param("date", date)
+            .query(headerMapper)
+            .list()
+            .map { load(it) }
 
     @Transactional
     override fun insert(transaction: TaxTransaction): Boolean {
@@ -85,12 +99,16 @@ class JdbcTaxTransactionRepository(
                 .update()
             insertLines(transaction.id, QUOTE_DOCUMENT, quote)
             transaction.refunds.forEach { insertRefund(transaction.id, it) }
+            audit.append(AuditEvents.onInsert(transaction))
         }
         return inserted == 1
     }
 
     @Transactional
     override fun update(transaction: TaxTransaction): TaxTransaction {
+        // Locks the row, so the status read here is the one the guarded update below replaces.
+        val previousStatus = jdbc.sql(SELECT_STATUS_FOR_UPDATE).param("id", transaction.id.value)
+            .query(String::class.java).optional().map { TransactionStatus.valueOf(it) }
         val updated = jdbc.sql(UPDATE_HEADER)
             .param("id", transaction.id.value)
             .param("status", transaction.status.name)
@@ -109,7 +127,9 @@ class JdbcTaxTransactionRepository(
             "Tax transaction ${transaction.id} has $storedRefunds stored refunds, more than the " +
                 "${transaction.refunds.size} being saved"
         }
-        transaction.refunds.drop(storedRefunds).forEach { insertRefund(transaction.id, it) }
+        val newRefunds = transaction.refunds.drop(storedRefunds)
+        newRefunds.forEach { insertRefund(transaction.id, it) }
+        audit.append(AuditEvents.onUpdate(previousStatus.orElseThrow(), transaction, newRefunds))
         return transaction.copy(version = transaction.version + 1)
     }
 
@@ -250,6 +270,16 @@ class JdbcTaxTransactionRepository(
             VALUES (:id, :key, :fingerprint, :provider, :status, :currency, :pricingMode, :roundingLevel,
                     :roundingMode, :estimated, :transactionDate, :version, :createdAt, :updatedAt)
             ON CONFLICT (idempotency_key) DO NOTHING"""
+
+        const val SELECT_STATUS_FOR_UPDATE = "SELECT status FROM tax_transaction WHERE id = :id FOR UPDATE"
+
+        // Statuses whose tax counts as charged; keep in step with TransactionStatus.isCommitted.
+        const val COMMITTED_STATUSES = "'COMMITTED', 'PARTIALLY_REFUNDED', 'REFUNDED'"
+
+        const val SELECT_COMMITTED_ON_DATE = """
+            $SELECT_HEADER
+            WHERE transaction_date = :date AND status IN ($COMMITTED_STATUSES)
+            ORDER BY created_at, id"""
 
         const val UPDATE_HEADER = """
             UPDATE tax_transaction SET status = :status, updated_at = :updatedAt, version = version + 1

@@ -3,6 +3,7 @@ package io.github.sidchi.tax.service.lifecycle
 import io.github.sidchi.tax.lifecycle.IdempotencyKey
 import io.github.sidchi.tax.lifecycle.TaxTransaction
 import io.github.sidchi.tax.lifecycle.TransactionId
+import java.time.LocalDate
 
 /**
  * Storage for [TaxTransaction]s.
@@ -17,6 +18,12 @@ interface TaxTransactionRepository {
 
     /** The transaction created with [key], or null. */
     fun findByIdempotencyKey(key: IdempotencyKey): TaxTransaction?
+
+    /**
+     * Every transaction whose tax point date is [date] and that counts as charged (committed, or refunded since),
+     * oldest first. This is what a daily reconciliation compares with the provider's records.
+     */
+    fun findCommittedByTransactionDate(date: LocalDate): List<TaxTransaction>
 
     /**
      * Stores a new transaction. Returns false, and stores nothing, if a transaction with the same idempotency key
