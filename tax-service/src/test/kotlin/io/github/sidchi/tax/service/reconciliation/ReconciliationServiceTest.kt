@@ -124,6 +124,7 @@ class ReconciliationServiceTest(
 
         val report = serviceAt().reconcile(providerId, date)
 
+        report.mismatches shouldBe emptyList()
         report.isClean shouldBe true
         report.matchedCount shouldBe 2
         report.totals.single().committed shouldBe a.netTax + b.netTax
