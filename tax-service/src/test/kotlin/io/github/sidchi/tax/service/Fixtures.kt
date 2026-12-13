@@ -26,9 +26,14 @@ object Fixtures {
     val jpAddress = Address("1-1 Sample", "Sample City", null, "100-0001", CountryCode("JP"))
 
     /** seat 100.00 → 6.50 + 3.60; addon 19.99 → 1.30 + 0.72. Total tax 12.12 USD. */
-    fun waRequest(seat: String = "100.00", addon: String = "19.99", address: Address = usAddress) = TaxRequest(
+    fun waRequest(
+        seat: String = "100.00",
+        addon: String = "19.99",
+        address: Address = usAddress,
+        transactionDate: LocalDate = date,
+    ) = TaxRequest(
         currency = Currency.getInstance("USD"),
-        transactionDate = date,
+        transactionDate = transactionDate,
         lines = listOf(line("seat", seat, "USD"), line("addon", addon, "USD")),
         shipTo = address,
         billTo = null,

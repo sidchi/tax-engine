@@ -15,8 +15,8 @@ import org.springframework.stereotype.Component
  * Periodically re-quotes estimated quotes against the provider and logs what it found.
  *
  * Logs name the provider, the reason and the tax amounts, never the request: it holds the customer's address. Drift
- * and abandoned estimates are logged at WARN and ERROR so they reach alerting; acting on them (adjustments, the daily
- * reconciliation report) is the audit and reconciliation work that follows this.
+ * and abandoned estimates are logged at WARN and ERROR so they reach alerting. Comparing committed tax with the
+ * provider's own records is a separate job: the daily reconciliation in the `reconciliation` package.
  */
 @Component
 class ReconcileJob(
