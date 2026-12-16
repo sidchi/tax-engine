@@ -81,7 +81,8 @@ class TaxEngineConfiguration {
                 log.info("Circuit for tax provider {}: {} -> {}", transition.providerId, transition.from, transition.to)
             }
         }
-        return ResilientTaxProvider(MeteredTaxProvider(upstream, meters), properties.policy(), breaker, executor.executor, clock)
+        val metered = MeteredTaxProvider(upstream, meters)
+        return ResilientTaxProvider(metered, properties.policy(), breaker, executor.executor, clock)
     }
 
     /** Rates learned from the provider's answers, for estimates during an outage. */
