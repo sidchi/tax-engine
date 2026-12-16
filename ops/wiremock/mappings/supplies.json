@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "POST",
+    "urlPath": "/vertex-ws/v2/supplies",
+    "headers": { "Authorization": { "equalTo": "Bearer stub-token" } }
+  },
+  "response": {
+    "status": 200,
+    "fixedDelayMilliseconds": 25,
+    "headers": { "Content-Type": "application/json" },
+    "jsonBody": {
+      "data": {
+        "totalTax": 10.10,
+        "lineItems": [
+          {
+            "lineItemNumber": 1,
+            "lineItemId": "seat",
+            "totalTax": 10.10,
+            "taxes": [
+              {
+                "taxResult": "TAXABLE",
+                "jurisdiction": { "jurisdictionType": "STATE", "jurisdictionId": 53, "value": "SAMPLE STATE" },
+                "effectiveRate": 0.065,
+                "calculatedTax": 6.50
+              },
+              {
+                "taxResult": "TAXABLE",
+                "jurisdiction": { "jurisdictionType": "CITY", "jurisdictionId": 990001, "value": "SAMPLE CITY" },
+                "effectiveRate": 0.036,
+                "calculatedTax": 3.60
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

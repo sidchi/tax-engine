@@ -1,0 +1,61 @@
+# Builds the image, boots the docker-compose stack (service + PostgreSQL + WireMock) and runs the k6 load test on it.
+name: Ops
+
+on:
+  pull_request:
+    paths:
+      - Dockerfile
+      - .dockerignore
+      - docker-compose.yml
+      - "ops/**"
+      - "loadtest/**"
+      - "tax-service/**"
+      - "gradle/**"
+      - .github/workflows/ops.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ops-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-load-test:
+    name: Docker Compose + k6
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the stack
+        run: docker compose up --build --detach
+
+      - name: Wait for readiness
+        run: |
+          for _ in $(seq 60); do
+            curl -fsS localhost:8080/actuator/health/readiness && exit 0
+            sleep 2
+          done
+          echo "tax-service did not become ready" >&2
+          exit 1
+
+      - name: k6 load test
+        run: |
+          mkdir -p loadtest/results && chmod 777 loadtest/results
+          docker run --rm --network host \
+            -v "$PWD/loadtest:/scripts:ro" -v "$PWD/loadtest/results:/results" \
+            grafana/k6:0.54.0 run --quiet /scripts/lifecycle.js
+
+      - name: Check exported metrics
+        run: curl -fsS localhost:8080/actuator/prometheus | grep 'tax_provider_calls_seconds_count{outcome="success",provider="vertex"}'
+
+      - name: Publish summary
+        if: always()
+        run: |
+          [ -f loadtest/results/summary.md ] && cat loadtest/results/summary.md >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Service logs on failure
+        if: failure()
+        run: docker compose logs --tail 200
