@@ -20,10 +20,13 @@ dependencies {
     implementation(platform(libs.kotlin.bom))
 
     implementation(project(":tax-core"))
+    implementation(project(":tax-provider-vertex"))
     implementation(libs.spring.boot.starter.web)
     implementation(libs.spring.boot.starter.actuator)
     implementation(libs.spring.boot.starter.validation)
     implementation(libs.spring.boot.starter.jdbc)
+    implementation(libs.springdoc.openapi.ui)
+    runtimeOnly(libs.micrometer.prometheus)
     runtimeOnly(libs.flyway.core)
     runtimeOnly(libs.flyway.database.postgresql)
     runtimeOnly(libs.postgresql)
