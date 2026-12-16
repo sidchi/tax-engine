@@ -1,0 +1,43 @@
+# Local stack: the service, PostgreSQL, and WireMock standing in for the remote tax provider.
+# Everything here is throwaway. The credentials are placeholders for the stub, not secrets.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: tax_engine
+      POSTGRES_USER: tax_engine
+      POSTGRES_PASSWORD: local-only
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U tax_engine"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+
+  wiremock:
+    image: wiremock/wiremock:3.9.1
+    command: ["--no-request-journal", "--disable-banner"]
+    ports:
+      - "127.0.0.1:8089:8080"
+    volumes:
+      - ./ops/wiremock/mappings:/home/wiremock/mappings:ro
+
+  tax-service:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      wiremock:
+        condition: service_started
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      TAX_DB_URL: jdbc:postgresql://postgres:5432/tax_engine
+      TAX_DB_USERNAME: tax_engine
+      TAX_DB_PASSWORD: local-only
+      SPRING_APPLICATION_JSON: >-
+        {"tax-engine": {"provider": "vertex", "vertex": {
+          "base-url": "http://wiremock:8080",
+          "company-code": "SAMPLE-CO",
+          "product-classes": {"SAAS": "SAMPLE-SAAS"}}}}
+      VERTEX_CLIENT_ID: stub-client
+      VERTEX_CLIENT_SECRET: not-a-secret

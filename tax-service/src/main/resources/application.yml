@@ -23,7 +23,13 @@ management:
     web:
       exposure:
         # Expose only what orchestration and humans need; env/beans/configprops stay closed.
-        include: health,info
+        include: health,info,prometheus
+  metrics:
+    distribution:
+      # Histogram buckets, so p95/p99 can be computed in Prometheus across instances.
+      percentiles-histogram:
+        http.server.requests: true
+        tax.provider.calls: true
   endpoint:
     health:
       # /actuator/health/liveness and /actuator/health/readiness for Kubernetes-style probes.
@@ -33,6 +39,8 @@ management:
 # Resilience around the tax provider (see ResilienceProperties). The values below are the defaults, spelled out so
 # operators can see what they are tuning.
 tax-engine:
+  # Which provider computes tax: rule-table (in-process sample rates) or vertex (see VertexProperties).
+  provider: rule-table
   resilience:
     # Longest a single provider call may take; adapters should set a shorter transport timeout of their own.
     timeout: 2s
