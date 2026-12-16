@@ -13,9 +13,9 @@ or down.
 > **Status:** domain model, quote math, the provider SPI and an in-house rule-table provider in `tax-core`, a
 > Vertex-style adapter tested against a WireMock stub, the quote → commit → void/refund lifecycle persisted in
 > PostgreSQL, resilience around providers (timeouts, retries, circuit breakers, a flagged cached-rate fallback with
-> reconciliation), subscription tax (renewals, proration and credits, address changes, trial conversion), and an audit
-> log with daily reconciliation against the provider's records. The HTTP API and ops tooling are next. See
-> [ROADMAP.md](ROADMAP.md).
+> reconciliation), subscription tax (renewals, proration and credits, address changes, trial conversion), an audit
+> log with daily reconciliation against the provider's records, and a REST API with OpenAPI docs, Prometheus metrics, a
+> Docker Compose stack and a k6 load test. See [ROADMAP.md](ROADMAP.md).
 
 ## The problem
 
@@ -401,13 +401,106 @@ Trade-offs worth discussing:
 - **Tolerance is a conscious choice.** Zero by default: a one-cent drift usually means two rounding policies
   disagree, which is a bug to find, not noise to hide.
 
+## HTTP API
+
+The transaction lifecycle is exposed under `/v1`. Interactive docs are at `/swagger-ui.html`, the OpenAPI document at
+`/v3/api-docs`.
+
+| Endpoint | Success | Notes |
+|----------|---------|-------|
+| `POST /v1/transactions` | 201 + `Location` | Quotes tax. Requires `Idempotency-Key`. |
+| `GET /v1/transactions/{id}` | 200 | The transaction with its refunds. |
+| `POST /v1/transactions/{id}/commit` | 200 | Safe to retry. |
+| `POST /v1/transactions/{id}/void` | 200 | Safe to retry; refused once refunds exist. |
+| `POST /v1/transactions/{id}/refunds` | 201 | Requires its own `Idempotency-Key`. Body is `{"full": true}` or a currency and lines. |
+
+```bash
+curl -s localhost:8080/v1/transactions \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: checkout-42' -d '{
+    "currency": "USD",
+    "transactionDate": "2026-01-15",
+    "lines": [{"id": "seat", "taxCode": "SAAS", "unitPrice": "100.00"}],
+    "shipTo": {"line1": "100 Sample Street", "city": "Sampleville",
+               "region": "WA", "postalCode": "98000", "country": "US"}
+  }'
+```
+
+Amounts are decimal **strings** in both directions, so no client parses money into a float, and input is limited to
+plain bounded notation (`1e999999999` is a 400, not a very large `BigDecimal`).
+
+Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details with a stable
+`urn:tax-engine:problem:*` type:
+
+| Status | Type | What the client should do |
+|--------|------|---------------------------|
+| 400 | `invalid-request` | Fix the request. |
+| 404 | `transaction-not-found` | Check the id. |
+| 409 | `illegal-transition` | Re-read the transaction; its status does not allow this. |
+| 409 | `concurrent-update` | Retry (`Retry-After` is set). |
+| 422 | `idempotency-key-reused` | Use a new key for a new request. |
+| 422 | `invalid-refund` | Credit no more than what is left on the line. |
+| 422 | `unsupported-address`, `rate-not-available`, `provider-rejected` | Fix the data; retrying will not help. |
+| 502 | `provider-invalid-response` | Escalate; the provider's answer failed validation. |
+| 503 | `provider-unavailable` | Retry (`Retry-After` is set). No cached estimate was possible. |
+
+The API has no authentication of its own: it is meant to run as an internal service behind a gateway or mesh that
+handles caller identity. Subscription operations are not exposed over HTTP yet.
+
+## Operations
+
+### Run it
+
+```bash
+docker compose up --build     # service on :8080, PostgreSQL 16, WireMock as the remote tax provider
+curl localhost:8080/actuator/health
+```
+
+Compose selects the Vertex-style adapter (`tax-engine.provider=vertex`) and points it at WireMock, which answers one
+synthetic quote (a single `seat` line, as in the example above) after 25 ms. Without compose the default provider is
+the in-process sample rule table. The credentials in `docker-compose.yml` are placeholders for the stub.
+
+### Metrics
+
+`/actuator/prometheus` exports Spring's HTTP, JVM and connection-pool metrics plus:
+
+| Metric | Type | Use |
+|--------|------|-----|
+| `tax.provider.calls` `{provider, outcome}` | timer with histogram | Latency and error rate of each upstream **attempt**, below retries and the circuit breaker. |
+| `tax.provider.circuit.state` `{provider, state}` | gauge, one-hot | Alert on `state="open"` being 1. |
+| `tax.reconcile.queue.size` | gauge | Estimated quotes still waiting for the provider to confirm them. |
+
+### Load test
+
+[`loadtest/lifecycle.js`](loadtest/lifecycle.js) drives whole checkouts (quote → commit → partial refund) at a
+constant arrival rate, so a slow service builds a queue instead of quietly lowering the load. The
+[Ops workflow](.github/workflows/ops.yml) runs it against the compose stack on pull requests that touch the service.
+
+One run on a shared GitHub-hosted `ubuntu-latest` runner (2026-12-16), with k6, the service, PostgreSQL and WireMock
+all on that one VM: 40 checkouts/s (120 requests/s) for 60 s after a 30 s warm-up, 13,510 checks, 0 failures.
+
+| Endpoint | p50 | p95 | p99 |
+|----------|----:|----:|----:|
+| Quote (includes the stub's 25 ms) | 27.7 ms | 29.1 ms | **30.9 ms** |
+| Commit | 1.4 ms | 1.8 ms | **2.2 ms** |
+| Partial refund | 1.8 ms | 2.4 ms | **3.1 ms** |
+
+Read it as "the engine adds a few milliseconds on top of the provider", not as a capacity figure: the rate is
+modest, the database starts empty and the runner is shared. To reproduce locally:
+
+```bash
+docker compose up --build --detach
+mkdir -p loadtest/results && chmod 777 loadtest/results
+docker run --rm --network host -v "$PWD/loadtest:/scripts:ro" -v "$PWD/loadtest/results:/results" \
+  grafana/k6:0.54.0 run /scripts/lifecycle.js
+```
+
 ## Modules
 
 | Module | What lives there | Depends on |
 |--------|------------------|------------|
 | `tax-core` | Domain model (lines, addresses, jurisdictions, quotes, rounding), the provider SPI, the transaction lifecycle, the subscription rules, the resilience decorators, and the audit chain and reconciliation logic. Plain Kotlin in explicit-API mode. | Kotlin stdlib only |
 | `tax-provider-vertex` | `VertexTaxProvider`: the Vertex-style REST adapter, its wire model, token cache and WireMock tests. | `tax-core`, Jackson, JDK `HttpClient` |
-| `tax-service` | Spring Boot app: transaction lifecycle and subscription services, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job, the audit log and daily reconciliation; later the HTTP API and metrics. | `tax-core`, Spring Boot, PostgreSQL |
+| `tax-service` | Spring Boot app: transaction lifecycle and subscription services, PostgreSQL persistence (Flyway, `JdbcClient`), provider and resilience wiring, the scheduled reconcile job, the audit log and daily reconciliation, the HTTP API and metrics. | `tax-core`, `tax-provider-vertex`, Spring Boot, PostgreSQL |
 
 `tax-core` staying framework-free is enforced, not just intended: its `verifyFrameworkFree` task (part of
 `check`) fails the build if any `org.springframework` artifact reaches its runtime classpath. Provider adapters and
@@ -427,7 +520,7 @@ curl localhost:8080/actuator/health
 To run against your own database instead, set `TAX_DB_URL`, `TAX_DB_USERNAME` and `TAX_DB_PASSWORD` and use
 `./gradlew :tax-service:bootRun`; Flyway migrates the schema on startup.
 
-Only `health` (with Kubernetes-style `liveness`/`readiness` groups) and `info` are exposed over HTTP; tests
+Of the actuator endpoints, only `health` (with Kubernetes-style `liveness`/`readiness` groups), `info` and `prometheus` are exposed; tests
 assert that `env`, `beans` and `configprops` stay closed.
 
 ## Tooling
