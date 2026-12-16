@@ -12,9 +12,12 @@ import io.github.sidchi.tax.resilience.RateCache
 import io.github.sidchi.tax.resilience.ReconcileQueue
 import io.github.sidchi.tax.resilience.Reconciler
 import io.github.sidchi.tax.resilience.ResilientTaxProvider
+import io.github.sidchi.tax.service.metrics.MeteredTaxProvider
+import io.micrometer.core.instrument.MeterRegistry
 import org.slf4j.LoggerFactory
 import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -32,7 +35,8 @@ import java.util.concurrent.Executors
  * ```
  * CachedRateFallbackProvider   estimates from cached rates while the provider is unavailable  (@Primary TaxProvider)
  *   ResilientTaxProvider       timeout, retries with backoff, circuit breaker                  (reconciles estimates)
- *     upstream TaxProvider     the provider that actually computes tax                          (@Qualifier UPSTREAM)
+ *     MeteredTaxProvider       times each attempt
+ *       upstream TaxProvider   the provider that actually computes tax                          (@Qualifier UPSTREAM)
  * ```
  *
  * Code that needs "a tax provider" gets the whole stack. The [Reconciler] deliberately gets the stack *without* the
@@ -45,11 +49,13 @@ class TaxEngineConfiguration {
 
     /**
      * The provider that computes tax: the in-house rule-table provider over the **sample** rule table (illustrative
-     * rates, not tax advice). Replace it by defining a bean with the [UPSTREAM] qualifier, e.g. the Vertex adapter.
+     * rates, not tax advice). `tax-engine.provider=vertex` selects the Vertex-style adapter instead, and an
+     * application can define its own bean with the [UPSTREAM] qualifier.
      */
     @Bean
     @Qualifier(UPSTREAM)
     @ConditionalOnMissingBean(name = [UPSTREAM])
+    @ConditionalOnProperty("tax-engine.provider", havingValue = "rule-table", matchIfMissing = true)
     fun upstreamTaxProvider(): TaxProvider = RuleTableProvider(SampleRuleTable.TABLE)
 
     /**
@@ -66,6 +72,7 @@ class TaxEngineConfiguration {
         properties: ResilienceProperties,
         executor: ProviderCallExecutor,
         clock: Clock,
+        meters: MeterRegistry,
     ): ResilientTaxProvider {
         val breaker = CircuitBreaker(upstream.id, properties.circuitBreaker, clock) { transition ->
             if (transition.to == CircuitState.OPEN) {
@@ -74,7 +81,7 @@ class TaxEngineConfiguration {
                 log.info("Circuit for tax provider {}: {} -> {}", transition.providerId, transition.from, transition.to)
             }
         }
-        return ResilientTaxProvider(upstream, properties.policy(), breaker, executor.executor, clock)
+        return ResilientTaxProvider(MeteredTaxProvider(upstream, meters), properties.policy(), breaker, executor.executor, clock)
     }
 
     /** Rates learned from the provider's answers, for estimates during an outage. */
