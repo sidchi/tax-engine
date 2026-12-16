@@ -34,9 +34,10 @@ services:
       TAX_DB_URL: jdbc:postgresql://postgres:5432/tax_engine
       TAX_DB_USERNAME: tax_engine
       TAX_DB_PASSWORD: local-only
-      TAX_ENGINE_PROVIDER: vertex
-      TAX_ENGINE_VERTEX_BASEURL: http://wiremock:8080
-      TAX_ENGINE_VERTEX_COMPANYCODE: SAMPLE-CO
-      SPRING_APPLICATION_JSON: '{"tax-engine":{"vertex":{"product-classes":{"SAAS":"SAMPLE-SAAS"}}}}'
+      SPRING_APPLICATION_JSON: >-
+        {"tax-engine": {"provider": "vertex", "vertex": {
+          "base-url": "http://wiremock:8080",
+          "company-code": "SAMPLE-CO",
+          "product-classes": {"SAAS": "SAMPLE-SAAS"}}}}
       VERTEX_CLIENT_ID: stub-client
       VERTEX_CLIENT_SECRET: not-a-secret
