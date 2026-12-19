@@ -15,7 +15,8 @@ or down.
 > PostgreSQL, resilience around providers (timeouts, retries, circuit breakers, a flagged cached-rate fallback with
 > reconciliation), subscription tax (renewals, proration and credits, address changes, trial conversion), an audit
 > log with daily reconciliation against the provider's records, and a REST API with OpenAPI docs, Prometheus metrics, a
-> Docker Compose stack and a k6 load test. See [ROADMAP.md](ROADMAP.md).
+> Docker Compose stack and a k6 load test. Architecture diagrams and design notes are in [`docs/`](docs). See
+> [ROADMAP.md](ROADMAP.md) and the [CHANGELOG](CHANGELOG.md).
 
 ## The problem
 
@@ -37,7 +38,11 @@ problem wearing an accounting hat:
 - **Every number must be explainable later.** Auditors and support ask "why did this customer pay 8.875%?" months
   after the fact, so every quote, commit and void is recorded immutably and reconciled against the provider.
 
-## Planned architecture
+## Architecture
+
+The sketch below is the short version. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) has rendered component,
+lifecycle and outage-sequence diagrams, and [`docs/DESIGN.md`](docs/DESIGN.md) explains the trade-offs (rounding,
+provider fallback, refund recalculation, nexus).
 
 ```
             checkout / renewal / refund (billing system)
@@ -65,6 +70,66 @@ problem wearing an accounting hat:
      └──────────────────┘        └──────────────────────┘
        both implement the TaxProvider SPI in tax-core (no Spring)
 ```
+
+## Walkthrough
+
+A five-minute tour of a checkout, with the sample rule table. It needs only Docker for the database:
+
+```bash
+./gradlew :tax-service:bootTestRun     # service on :8080 with a throwaway PostgreSQL container
+```
+
+(`docker compose up --build` instead runs the same API against the WireMock "provider"; its stub answers one fixed
+quote, so the numbers below won't match.) Everything is **sample data**: a WA address in the invented `980xx` city,
+at rounded, illustrative rates.
+
+**1. Quote.** 100.00 of SaaS to a Washington address on 15 January 2026. The sample table stacks a 6.5% state levy and
+a 3.6% city levy:
+
+```bash
+curl -s localhost:8080/v1/transactions \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-1' -d '{
+    "currency": "USD", "transactionDate": "2026-01-15",
+    "lines": [{"id": "seat", "taxCode": "SAAS", "unitPrice": "100.00"}],
+    "shipTo": {"line1": "100 Sample Street", "city": "Sampleville",
+               "region": "WA", "postalCode": "98000", "country": "US"}
+  }'
+```
+
+The response is `201` with `status: QUOTED`, `subtotal: "100.00"`, `totalTax: "10.10"` (6.50 state + 3.60 city) and
+`grandTotal: "110.10"`. Send the same request with the same key and you get the same transaction back; the same key
+with a different body is a `422 idempotency-key-reused`. Change `transactionDate` to `2026-04-15` and the city rate
+becomes 3.7%, so the tax is 10.20: rates are dated, not "current".
+
+**2. Commit** once the payment succeeds. This makes exactly the quoted tax final; it never re-quotes:
+
+```bash
+curl -s -X POST localhost:8080/v1/transactions/$ID/commit        # safe to retry
+```
+
+**3. Partial refund.** Credit 40.00 of the line, in the terms it was priced in. The tax credited is the committed
+tax pro rata, not today's rates: 4.04 (2.60 state + 1.44 city).
+
+```bash
+curl -s localhost:8080/v1/transactions/$ID/refunds \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: demo-1-refund-1' \
+  -d '{"currency": "USD", "lines": [{"lineId": "seat", "amount": "40.00"}]}'
+```
+
+The status is now `PARTIALLY_REFUNDED` and `netTax` is `6.06`. A refund has its own key because two refunds of the
+same amount can both be real.
+
+**4. What you can't do.** `POST .../void` now returns `409 illegal-transition`: once a credit exists, the rest has
+to be refunded, not erased. Refunding `{"full": true}` credits the remaining 6.06 and ends in `REFUNDED`.
+
+**5. Tax-inclusive pricing.** For EU VAT, prices already include tax. Send `"pricingMode": "TAX_INCLUSIVE"`,
+`"currency": "EUR"`, a 119.00 `SAAS` line and a German `shipTo` (`"country": "DE"`; outside the US, region and postal
+code are optional). The 19% sample rate gives `totalTax: "19.00"` on a `grandTotal` of `"119.00"`: the customer's price
+doesn't move, only its split between net and tax.
+
+**6. Look at the plumbing.** `GET /swagger-ui.html` for the API, `GET /actuator/prometheus` for the metrics (provider
+latency, circuit state, estimated quotes waiting), and the [design notes](docs/DESIGN.md) for what happens when the
+provider is down.
 
 ## Domain model
 
