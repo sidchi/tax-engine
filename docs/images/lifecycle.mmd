@@ -1,0 +1,11 @@
+stateDiagram-v2
+    [*] --> QUOTED: quote (idempotency key)
+    QUOTED --> COMMITTED: commit (exactly the quoted tax)
+    QUOTED --> VOIDED: void (sale never happened)
+    COMMITTED --> VOIDED: void (only while no refund exists)
+    COMMITTED --> PARTIALLY_REFUNDED: refund (part)
+    COMMITTED --> REFUNDED: refund (all)
+    PARTIALLY_REFUNDED --> PARTIALLY_REFUNDED: refund (part)
+    PARTIALLY_REFUNDED --> REFUNDED: refund (rest)
+    VOIDED --> [*]
+    REFUNDED --> [*]

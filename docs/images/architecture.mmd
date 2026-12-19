@@ -1,0 +1,40 @@
+flowchart TB
+    billing["Billing system<br/>checkout · renewal · refund"]
+
+    subgraph service["tax-service (Spring Boot)"]
+        api["HTTP API /v1<br/>RFC 9457 errors · OpenAPI"]
+        tx["TransactionService<br/>quote → commit → void / refund<br/>idempotency keys"]
+        sub["SubscriptionService<br/>charge ledger · proration"]
+        audit["Audit log<br/>hash-chained, append-only"]
+        recon["Daily reconciliation<br/>+ alerts"]
+        rq["Reconcile-later queue<br/>(estimated quotes)"]
+        db[("PostgreSQL<br/>Flyway · append-only documents")]
+    end
+
+    subgraph core["tax-core (plain Kotlin, no Spring)"]
+        fallback["CachedRateFallbackProvider<br/>estimate from cached levies, flagged"]
+        resilient["ResilientTaxProvider<br/>timeout · retry w/ jitter · circuit breaker"]
+        calc["QuoteCalculator<br/>the only place cents are rounded"]
+        spi{{"TaxProvider SPI"}}
+    end
+
+    rules["RuleTableProvider<br/>sample rates"]
+    vertex["VertexTaxProvider<br/>public-concepts adapter"]
+    wiremock["WireMock stub<br/>no real provider"]
+    ledger["ProviderLedger<br/>provider's own records"]
+
+    billing -->|REST| api --> tx
+    api --> sub --> tx
+    tx --> fallback --> resilient --> spi
+    spi --> rules
+    spi --> vertex --> wiremock
+    rules -.-> calc
+    vertex -.-> calc
+    fallback -.-> calc
+    tx --> db
+    tx --> audit --> db
+    fallback --> rq
+    rq -->|re-quote via resilient provider| resilient
+    recon --> db
+    recon --> ledger
+    recon --> audit
