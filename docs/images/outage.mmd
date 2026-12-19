@@ -1,0 +1,30 @@
+sequenceDiagram
+    autonumber
+    participant B as Billing
+    participant T as TransactionService
+    participant F as CachedRateFallback
+    participant R as ResilientTaxProvider
+    participant P as Provider
+    participant Q as Reconcile queue
+
+    B->>T: POST /v1/transactions (Idempotency-Key)
+    T->>F: quote(request)
+    F->>R: quote(request)
+    R->>P: attempt 1 (timeout)
+    P--xR: Unavailable
+    Note over R: retry only if backoff + a full timeout<br/>fits in the time budget
+    R-->>F: Unavailable (or breaker open)
+    alt every line has a fresh snapshot from the same tax-point month
+        F->>F: recalc with cached levies via QuoteCalculator
+        F->>Q: enqueue for re-quote
+        F-->>T: quote with estimated = true
+        T-->>B: 201 (estimated stored on the transaction)
+    else any line without a usable snapshot
+        F-->>T: rethrow the original failure
+        T-->>B: 503 provider-unavailable + Retry-After
+    end
+    Note over Q,R: later, provider healthy again
+    Q->>R: re-quote
+    R->>P: quote
+    P-->>R: answer
+    Note over Q: Confirmed · Drifted (signed difference) ·<br/>Deferred · Abandoned (reported, never auto-adjusted)
