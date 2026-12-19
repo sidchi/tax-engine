@@ -9,4 +9,4 @@ Sales tax and VAT service for subscription commerce (Kotlin, Spring Boot 3): cal
 - [x] 7. Subscription tax: renewals, mid-cycle upgrade proration and credits, customer address changes, trial-to-paid transitions
 - [x] 8. Audit and reconciliation: immutable audit log of every quote/commit/void, daily report comparing committed tax with provider records, mismatch alerts
 - [x] 9. API and ops: REST endpoints with OpenAPI docs, Micrometer metrics, Dockerfile, docker-compose (Postgres + WireMock), k6 load test with documented p99
-- [ ] 10. Polish: architecture diagram, design doc on tax trade-offs (rounding, provider fallback, refund recalculation, nexus), README walkthrough, v1.0 release
+- [x] 10. Polish: architecture diagram, design doc on tax trade-offs (rounding, provider fallback, refund recalculation, nexus), README walkthrough, v1.0 release
