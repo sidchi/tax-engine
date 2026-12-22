@@ -345,6 +345,30 @@ job of the daily reconciliation below.
 All settings are under `tax-engine.resilience` in `application.yml`; they bind straight onto the core policy types,
 so defaults and validation live in one place.
 
+## Nexus
+
+Before rates there is a question of obligation: must the seller collect in this jurisdiction at all? `tax-core`'s
+`nexus` package answers it with a `NexusPolicy` (registrations with effective dates, plus economic thresholds tested
+against an idempotent trailing-twelve-month `SalesActivityLedger`) and applies it with `NexusAwareTaxProvider`, a
+decorator that works with any provider:
+
+```kotlin
+val policy = RegistrationNexusPolicy(
+    registrations = RegistrationTable(listOf(Registration(washington, LocalDate.of(2026, 1, 1)))),
+    thresholds = mapOf(california to EconomicThreshold(Money.of("100000.00", "USD"), 200)),
+    ledger = InMemorySalesActivityLedger(Currency.getInstance("USD")),
+)
+val provider = NexusAwareTaxProvider(RuleTableProvider(SampleRuleTable.TABLE), policy)
+
+val result = provider.assess(request)   // filtered quote + one reasoned decision per jurisdiction
+result.notCollected                      // e.g. NOT_REGISTERED, BELOW_THRESHOLD
+```
+
+Dropped levies are removed by recalculating the quote, not by subtracting from it, so tax-inclusive prices and
+per-invoice rounding stay correct. The reasoning and trade-offs are in the
+[design document](docs/DESIGN.md#nexus-deciding-where-the-seller-collects). The policy is not yet wired into
+`tax-service` (roadmap item 13).
+
 ## Subscription tax
 
 The billing system owns subscriptions: plans, prices, periods and addresses. The engine keeps only a **charge
