@@ -3,6 +3,16 @@
 All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- **Nexus policy** (`tax-core`, package `nexus`): a `RegistrationTable` with half-open effective dates, economic
+  `EconomicThreshold`s (sales amount and/or transaction count, inclusive or exclusive) tested against an idempotent
+  `SalesActivityLedger`, a `RegistrationNexusPolicy` that returns a reasoned `NexusDecision`, and a
+  `NexusAwareTaxProvider` decorator that recalculates quotes from only the levies the seller collects. Not yet wired
+  into `tax-service`; see roadmap item 13.
+
 ## [1.0.0]
 
 First complete version, built over ten roadmap items. All data is synthetic; there are no real provider credentials
@@ -33,5 +43,5 @@ and no authoritative tax rates.
 
 - Subscription operations are not exposed over HTTP yet.
 - The API has no authentication of its own; it is meant to sit behind a gateway or mesh.
-- Nexus (whether the seller must collect in a jurisdiction at all) is not modeled; see the
-  [design document](docs/DESIGN.md#nexus-what-this-engine-deliberately-does-not-decide).
+- Nexus is modeled in `tax-core` but not yet applied by `tax-service`; see the
+  [design document](docs/DESIGN.md#nexus-deciding-where-the-seller-collects).

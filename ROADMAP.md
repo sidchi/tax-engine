@@ -10,3 +10,17 @@ Sales tax and VAT service for subscription commerce (Kotlin, Spring Boot 3): cal
 - [x] 8. Audit and reconciliation: immutable audit log of every quote/commit/void, daily report comparing committed tax with provider records, mismatch alerts
 - [x] 9. API and ops: REST endpoints with OpenAPI docs, Micrometer metrics, Dockerfile, docker-compose (Postgres + WireMock), k6 load test with documented p99
 - [x] 10. Polish: architecture diagram, design doc on tax trade-offs (rounding, provider fallback, refund recalculation, nexus), README walkthrough, v1.0 release
+
+## Phase 2
+
+Everything in Phase 1 shipped as v1.0.0. These items go deeper on the gaps the [design document](docs/DESIGN.md) and the
+changelog's "Known limits" call out, plus the operational work a production tax service would need next.
+
+- [x] 11. Nexus policy: registration table with effective dates, economic-threshold tracking (trailing-twelve-month sales and transaction counts, idempotent ledger), and a provider decorator that drops levies the seller need not collect, with a recorded reason per jurisdiction
+- [ ] 12. Subscription operations over HTTP: renewal, mid-cycle change, address correction and trial conversion endpoints with OpenAPI docs, idempotency keys and MockMvc tests
+- [ ] 13. Wire nexus into the service: configuration-driven registrations and thresholds, ledger fed from committed transactions (including refunds), `nexus` explanation in quote responses, audit events for threshold crossings
+- [ ] 14. Exemption certificates: customer certificate model (resale, nonprofit, government) with jurisdiction scope and validity dates, applied before the provider call, audited, with expiry handling
+- [ ] 15. EU VAT specifics: B2B reverse charge with a stubbed VAT-ID validation service, place-of-supply evidence (two non-conflicting pieces), and One-Stop-Shop reporting totals
+- [ ] 16. Authentication and tenancy: OAuth2 resource server with scopes, per-merchant isolation of transactions and idempotency keys, rate limiting, security tests
+- [ ] 17. Shadow-mode provider migration: run a candidate provider beside the primary, diff the quotes, expose mismatch metrics and a report, never affect the invoice
+- [ ] 18. Performance: JMH benchmarks for the calculator and rule-table lookup, an indexed address matcher, documented before/after numbers

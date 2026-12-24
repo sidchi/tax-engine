@@ -7,7 +7,7 @@ reasoning is the point, not the numbers.
 
 Contents: [Rounding](#rounding) · [Provider fallback](#provider-fallback) ·
 [Refund recalculation](#refund-recalculation) ·
-[Nexus](#nexus-what-this-engine-deliberately-does-not-decide) · [Smaller decisions](#smaller-decisions) ·
+[Nexus](#nexus-deciding-where-the-seller-collects) · [Smaller decisions](#smaller-decisions) ·
 [Questions a reviewer might ask](#questions-a-reviewer-might-ask)
 
 ## Rounding
@@ -141,51 +141,57 @@ tax only. Credits reverse; charges calculate.
 That is a different workflow, a correction with its own document, and it is deliberately not a side effect of a
 refund.
 
-## Nexus: what this engine deliberately does not decide
+## Nexus: deciding where the seller collects
 
 **Nexus** is the question *before* rates: does the seller have an obligation to collect tax in this jurisdiction at
-all (physical presence, employees, inventory, or exceeding an economic threshold such as a sales or transaction
+all (registration, physical presence, or exceeding an economic threshold such as a sales amount or transaction
 count)? Rates answer "how much if so".
 
-**Decision: not implemented.** The engine treats "should we collect here?" as an input from the provider or the
-rule table, not something it derives. This is a scope decision, not an oversight, and it's worth being explicit about
-what that means:
-
-- `RuleTableProvider` answers for every jurisdiction in its table, so a US state with a rule is *always* collected.
-  In reality that would only be right if the merchant is registered there. Oregon appears in the sample table as a
-  jurisdiction that taxes nothing; that is "no sales tax exists", which is a different statement from "we have no
-  nexus".
-- A real provider (the Vertex-style adapter models one) typically applies the merchant's registrations configured on
-  the provider side. Whether it returns zero or omits the levy is then the provider's call, and the engine's
-  fail-closed handling means an ambiguous answer is an error, not zero tax.
-- The distinction the engine *does* preserve is **zero-rated vs. exempt vs. not applicable**: a zero-rated line
-  appears as a 0% levy because it belongs on the return, an exempt line has no levy. "Not registered" should look
-  like neither, and nothing yet represents it.
-
-**Where it would go.** Between the request and the provider, as a pure policy:
+**Decision.** `tax-core` models it as a pure policy that sits *around* a provider rather than inside one:
 
 ```kotlin
-// sketch, not implemented
 interface NexusPolicy {
-    fun obligations(seller: SellerId, jurisdiction: Jurisdiction, on: LocalDate): Obligation  // Registered, Threshold, None
-}
+    fun decide(jurisdiction: Jurisdiction, on: LocalDate): NexusDecision   // REGISTERED, THRESHOLD_EXCEEDED,
+}                                                                          // NOT_REGISTERED, BELOW_THRESHOLD
 ```
 
-- A `RegistrationTable` with effective dates (same half-open `[from, until)` convention as `DatedRate`, so a new
-  registration has no gap or overlap) answers "registered or not on this date".
-- `NexusPolicy` composes it with an economic-threshold tracker (rolling 12-month sales and transaction counts per
-  state) that the audit log and committed transactions could feed, since they are already the record of what was sold
-  where.
-- The transaction service would then ask the policy which jurisdictions to *keep* from a quote, and the result would
-  carry the decision (`NOT_REGISTERED`, `BELOW_THRESHOLD`) so support can answer "why wasn't I charged tax?" with the
-  same explainability as "why 8.875%?".
+- `RegistrationTable` answers "registered on this date?" with the same half-open `[from, until)` convention as
+  `DatedRate`, so a replaced registration has no gap or overlap, and overlapping rows are rejected at load time.
+- `EconomicThreshold` is a sales amount, a transaction count or both, tested against the trailing twelve months in a
+  `SalesActivityLedger`. Whether the figure must be *met* or *exceeded* varies by jurisdiction, so it is data
+  (`inclusive`), defaulting to the cautious reading.
+- `RegistrationNexusPolicy` composes them: a registration wins, otherwise a threshold is consulted, otherwise the
+  answer is `NOT_REGISTERED`. The reason travels with the decision, so "why wasn't I charged tax in X?" has the same
+  explainability as "why 8.875%?".
+- `NexusAwareTaxProvider` decorates any `TaxProvider`. It asks the delegate what would be owed, asks the policy which
+  levies to keep, and **recalculates** from the remaining rates with `QuoteCalculator`. It does not subtract amounts
+  from the delegate's quote, because that is wrong in two cases: under tax-inclusive pricing the customer's price is
+  fixed, so removing a levy changes how much of that price is tax (a 100.00 gross price at 6.5% alone owes 6.10, but
+  the state's share of the original 10.1% split was 5.90); and under per-invoice rounding the allocation of cents
+  depends on which levies remain. When nothing is dropped, the delegate's quote is returned untouched.
 
-**Trade-offs of adding it.** Threshold tracking turns a stateless calculation into a stateful one: the tax on this
-sale depends on *prior* sales, which interacts with idempotency (replays must not double-count) and with refunds
-(which reduce the count, subject to each state's own rules). Marketplace-facilitator rules, where the platform
-collects instead of the seller, are a further axis. I kept all of that out because getting it *almost* right looks
-authoritative and isn't, and this repo's data is explicitly sample-only. The honest state is "the engine collects
-wherever the provider or table says to, and says nothing about registration".
+**Why a decorator, not a feature of each provider.** A remote provider usually applies the merchant's registrations on
+its side, but not every provider does and the rule-table provider cannot. Keeping nexus outside means the same
+answer, and the same explanation, whichever provider quoted, including the cached-rate fallback.
+
+**Trade-offs.**
+
+- *Statefulness.* Threshold tracking makes the tax on this sale depend on *prior* sales. The ledger is therefore
+  idempotent by key: replaying an entry is a no-op and reusing a key with different content is an error, so retries
+  and redeliveries cannot push a seller over a line. Concurrent redelivery is covered by a test.
+- *Refunds.* A refund reduces sales but not the transaction count (entry `transactions = 0`), the conservative
+  reading; jurisdictions differ and a per-jurisdiction rule would be a small extension of `SalesEntry`.
+- *Fails toward "not collected".* An unknown jurisdiction is `NOT_REGISTERED`. That is the opposite bias to the
+  provider SPI, which fails closed, and it is deliberate: the policy is the seller's explicit statement of where they
+  collect, and a missing row is something to find in a table, not to guess. The cost is that a registration missing
+  from the table silently undercharges, which is why every dropped levy is reported in `NexusQuote.notCollected` for
+  logging and audit.
+- *No grace period.* Real jurisdictions give time to register after crossing a threshold. Here, crossing creates the
+  obligation from the next sale; model the grace period by data (a registration with a future start), not code.
+- *Marketplace facilitators*, where the platform collects instead of the seller, are another axis and are not modeled.
+
+**Not yet done.** `tax-service` does not apply the policy: wiring (configuration, a ledger fed from committed
+transactions, the explanation in API responses, audit events for threshold crossings) is roadmap item 13.
 
 ## Smaller decisions
 
@@ -214,5 +220,5 @@ claim (`QUOTED → APPLYING`), commit the new charge, issue each credit under on
 replaced charges. Every step is idempotent, so calling commit again finishes it.
 
 **What would you build next?** A durable reconcile queue (outbox), jurisdiction-level rounding and compounding
-rules, a nexus policy with registration and threshold tracking, HTTP exposure for subscription operations, and
-authenticated per-merchant tenancy, in about that order.
+rules, wiring the nexus policy into the service, HTTP exposure for subscription operations, and authenticated
+per-merchant tenancy, in about that order.
