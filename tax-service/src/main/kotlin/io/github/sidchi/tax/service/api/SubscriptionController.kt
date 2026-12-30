@@ -22,6 +22,10 @@ import org.springframework.web.servlet.support.ServletUriComponentsBuilder
 
 private const val IDEMPOTENCY_KEY = "Idempotency-Key"
 
+private fun subscriptionId(value: String) = validated { SubscriptionId(value) }
+
+private fun changeId(value: String) = validated { ChangeId(value) }
+
 /**
  * Subscription events over HTTP. Like [TransactionController] it only parses, delegates and projects.
  *
@@ -126,8 +130,4 @@ class SubscriptionController(
             .build(request.subscriptionId.value, request.changeId.value)
         return ResponseEntity.created(location).body(ChangeResponse.of(quote))
     }
-
-    private fun subscriptionId(value: String) = validated { SubscriptionId(value) }
-
-    private fun changeId(value: String) = validated { ChangeId(value) }
 }
