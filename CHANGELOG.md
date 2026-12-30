@@ -7,11 +7,19 @@ All notable changes to this project are documented here. The format follows
 
 ### Added
 
+- **Subscription API** (`tax-service`): HTTP endpoints for invoices, trial conversion, mid-cycle changes and address
+  corrections, with read, commit and abandon for changes. The `Idempotency-Key` is the billing system's invoice or
+  change id.
 - **Nexus policy** (`tax-core`, package `nexus`): a `RegistrationTable` with half-open effective dates, economic
   `EconomicThreshold`s (sales amount and/or transaction count, inclusive or exclusive) tested against an idempotent
   `SalesActivityLedger`, a `RegistrationNexusPolicy` that returns a reasoned `NexusDecision`, and a
   `NexusAwareTaxProvider` decorator that recalculates quotes from only the levies the seller collects. Not yet wired
   into `tax-service`; see roadmap item 13.
+
+### Changed
+
+- A change whose currency, pricing mode or period end disagrees with what was billed is now refused with
+  `SubscriptionException.Mismatch` (HTTP 422 `billing-mismatch`) instead of an `IllegalArgumentException`.
 
 ## [1.0.0]
 
