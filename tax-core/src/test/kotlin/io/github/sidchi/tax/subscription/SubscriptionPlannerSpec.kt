@@ -105,7 +105,7 @@ class SubscriptionPlannerSpec : FunSpec({
         }
 
         test("credits and charges must be priced the same way to be netted") {
-            shouldThrow<IllegalArgumentException> {
+            shouldThrow<SubscriptionException.Mismatch> {
                 SubscriptionPlanner.planChange(upgrade(terms = terms(pricing = PricingMode.TAX_INCLUSIVE)), billed())
             }
         }

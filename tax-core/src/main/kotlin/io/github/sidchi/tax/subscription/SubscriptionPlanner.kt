@@ -46,8 +46,11 @@ public object SubscriptionPlanner {
         val replaced = open.filter { date in it.charge.service && it.charge.lineId in affected }
         requireItemsMatch(change, replaced)
         replaced.forEach { requireSameTerms(it, change.terms) }
-        require(replaced.all { it.charge.service.end == change.period.end }) {
-            "The change's period ends on ${change.period.end}, but what was billed for it ends on another day"
+        replaced.firstOrNull { it.charge.service.end != change.period.end }?.let {
+            throw SubscriptionException.Mismatch(
+                it.transaction.id,
+                "it bills up to ${it.charge.service.end}, but the change's period ends on ${change.period.end}",
+            )
         }
 
         val mode = change.terms.rounding.mode
@@ -112,9 +115,11 @@ public object SubscriptionPlanner {
     /** Credits and charges can only be netted when both are in the same currency and priced the same way. */
     private fun requireSameTerms(position: ChargePosition, terms: SubscriptionTerms) {
         val quote = position.transaction.quote
-        require(quote.currency == terms.currency && quote.pricingMode == terms.pricingMode) {
-            "Transaction ${position.transaction.id} was billed in ${quote.currency} ${quote.pricingMode}, " +
-                "not ${terms.currency} ${terms.pricingMode}"
+        if (quote.currency != terms.currency || quote.pricingMode != terms.pricingMode) {
+            throw SubscriptionException.Mismatch(
+                position.transaction.id,
+                "it was billed in ${quote.currency} ${quote.pricingMode}, not ${terms.currency} ${terms.pricingMode}",
+            )
         }
     }
 
