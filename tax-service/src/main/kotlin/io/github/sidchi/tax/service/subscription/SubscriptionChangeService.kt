@@ -26,6 +26,14 @@ class SubscriptionChangeService(
     private val clock: Clock,
 ) {
     /**
+     * The change as it stands now, with its charge and credits.
+     *
+     * @throws SubscriptionException.ChangeNotFound if the subscription has no change with this id.
+     */
+    fun find(subscriptionId: SubscriptionId, changeId: ChangeId): ChangeQuote =
+        describe(load(subscriptionId, changeId))
+
+    /**
      * Commits the new charge and issues the credits.
      *
      * @throws SubscriptionException.ChangeClosed if the change was abandoned or its charge was voided.

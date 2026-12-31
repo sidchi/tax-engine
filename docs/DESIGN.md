@@ -220,5 +220,5 @@ claim (`QUOTED → APPLYING`), commit the new charge, issue each credit under on
 replaced charges. Every step is idempotent, so calling commit again finishes it.
 
 **What would you build next?** A durable reconcile queue (outbox), jurisdiction-level rounding and compounding
-rules, wiring the nexus policy into the service, HTTP exposure for subscription operations, and authenticated
+rules, wiring the nexus policy into the service, and authenticated
 per-merchant tenancy, in about that order.

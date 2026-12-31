@@ -50,6 +50,17 @@ public sealed class SubscriptionException(message: String) : RuntimeException(me
         public val transactionId: TransactionId,
     ) : SubscriptionException("Transaction $transactionId has nothing left to correct on this subscription")
 
+    /**
+     * The request disagrees with what was billed: another currency or pricing mode, or a billing period that ends on a
+     * different day. Credits and charges could not be netted against each other.
+     */
+    public class Mismatch(
+        /** The transaction that disagrees. */
+        public val transactionId: TransactionId,
+        /** What differs. */
+        public val reason: String,
+    ) : SubscriptionException("Request does not match transaction $transactionId: $reason")
+
     /** Another change to the subscription is open; commit or abandon it first. */
     public class ChangeInProgress(
         /** The subscription. */

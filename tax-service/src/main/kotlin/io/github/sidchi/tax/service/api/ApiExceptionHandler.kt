@@ -2,6 +2,7 @@ package io.github.sidchi.tax.service.api
 
 import io.github.sidchi.tax.lifecycle.LifecycleException
 import io.github.sidchi.tax.provider.TaxProviderException
+import io.github.sidchi.tax.subscription.SubscriptionException
 import org.slf4j.LoggerFactory
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.http.HttpHeaders
@@ -40,6 +41,25 @@ class ApiExceptionHandler : ResponseEntityExceptionHandler() {
                 problem(HttpStatus.UNPROCESSABLE_ENTITY, "idempotency-key-reused", detail)
             is LifecycleException.InvalidRefund -> problem(HttpStatus.UNPROCESSABLE_ENTITY, "invalid-refund", detail)
         }
+    }
+
+    /** Subscription refusals; also exhaustive. 409 means the ledger's state is in the way, 422 the request itself. */
+    @ExceptionHandler
+    fun subscription(e: SubscriptionException): ResponseEntity<ProblemDetail> {
+        val (status, type) = when (e) {
+            is SubscriptionException.AlreadyBilled -> HttpStatus.CONFLICT to "already-billed"
+            is SubscriptionException.PendingCharge -> HttpStatus.CONFLICT to "pending-charge"
+            is SubscriptionException.BilledAhead -> HttpStatus.CONFLICT to "billed-ahead"
+            is SubscriptionException.ChangeInProgress -> HttpStatus.CONFLICT to "change-in-progress"
+            is SubscriptionException.ChangeClosed -> HttpStatus.CONFLICT to "change-closed"
+            is SubscriptionException.NotBilled -> HttpStatus.UNPROCESSABLE_ENTITY to "not-billed"
+            is SubscriptionException.NothingToCorrect -> HttpStatus.UNPROCESSABLE_ENTITY to "nothing-to-correct"
+            is SubscriptionException.Mismatch -> HttpStatus.UNPROCESSABLE_ENTITY to "billing-mismatch"
+            // A change id is the change's idempotency key, so reusing one reads the same as for transactions.
+            is SubscriptionException.ChangeConflict -> HttpStatus.UNPROCESSABLE_ENTITY to "idempotency-key-reused"
+            is SubscriptionException.ChangeNotFound -> HttpStatus.NOT_FOUND to "change-not-found"
+        }
+        return problem(status, type, e.message.orEmpty())
     }
 
     /** Provider failures; also exhaustive. */

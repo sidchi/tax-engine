@@ -37,7 +37,7 @@ internal fun <T> validated(build: () -> T): T = try {
  */
 private val DECIMAL = Regex("""\d{1,15}(\.\d{1,9})?""")
 
-private const val MAX_LINES = 1_000
+internal const val MAX_LINES = 1_000
 
 private fun decimal(value: String, field: String): BigDecimal {
     require(DECIMAL.matches(value)) {
@@ -46,7 +46,7 @@ private fun decimal(value: String, field: String): BigDecimal {
     return BigDecimal(value)
 }
 
-private fun currencyOf(code: String): Currency = try {
+internal fun currencyOf(code: String): Currency = try {
     Currency.getInstance(code)
 } catch (e: IllegalArgumentException) {
     throw InvalidRequestException("'$code' is not an ISO 4217 currency code", e)

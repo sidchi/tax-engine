@@ -492,7 +492,7 @@ Trade-offs worth discussing:
 
 ## HTTP API
 
-The transaction lifecycle is exposed under `/v1`. Interactive docs are at `/swagger-ui.html`, the OpenAPI document at
+The transaction lifecycle and the subscription events are exposed under `/v1`. Interactive docs are at `/swagger-ui.html`, the OpenAPI document at
 `/v3/api-docs`.
 
 | Endpoint | Success | Notes |
@@ -502,6 +502,30 @@ The transaction lifecycle is exposed under `/v1`. Interactive docs are at `/swag
 | `POST /v1/transactions/{id}/commit` | 200 | Safe to retry. |
 | `POST /v1/transactions/{id}/void` | 200 | Safe to retry; refused once refunds exist. |
 | `POST /v1/transactions/{id}/refunds` | 201 | Requires its own `Idempotency-Key`. Body is `{"full": true}` or a currency and lines. |
+| `POST /v1/subscriptions/{sid}/invoices` | 201 + `Location` | First invoice or renewal. `Idempotency-Key` is the invoice id. |
+| `POST /v1/subscriptions/{sid}/trial-conversion` | 201 + `Location` | Bills period 0 of a cycle anchored on `conversionDate`. |
+| `POST /v1/subscriptions/{sid}/changes` | 201 + `Location` | Quotes a mid-cycle change. `Idempotency-Key` is the change id. |
+| `POST /v1/subscriptions/{sid}/address-corrections` | 201 + `Location` | Quotes a credit and re-charge, also as a change. |
+| `GET /v1/subscriptions/{sid}/changes/{cid}` | 200 | The change with its charge and credits. |
+| `POST /v1/subscriptions/{sid}/changes/{cid}/commit` | 200 | Safe to retry; finishes a half-done commit. |
+| `POST /v1/subscriptions/{sid}/changes/{cid}/abandon` | 200 | Safe to retry; voids the new charge. |
+
+For subscription calls the `Idempotency-Key` is the billing system's own invoice or change id (1 to 64 characters of
+`A-Z a-z 0-9 . _ -`), unique per subscription. Invoices are committed or voided through `/v1/transactions`; changes
+through their own `commit` and `abandon`, because they also carry credits. An upgrade on 16 April, after April was
+billed and committed:
+
+```bash
+curl -s localhost:8080/v1/subscriptions/acct-1/changes \
+  -H 'Content-Type: application/json' -H 'Idempotency-Key: upgrade-1' -d '{
+    "period": {"start": "2026-04-01", "end": "2026-05-01"},
+    "effectiveDate": "2026-04-16",
+    "end": ["plan"],
+    "start": [{"id": "plan", "taxCode": "SAAS", "unitPrice": "50.00"}],
+    "terms": {"currency": "USD", "shipTo": {"line1": "100 Sample Street", "city": "Sampleville",
+              "region": "WA", "postalCode": "98000", "country": "US"}}
+  }'
+```
 
 ```bash
 curl -s localhost:8080/v1/transactions \
@@ -526,6 +550,13 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details wi
 | 404 | `transaction-not-found` | Check the id. |
 | 409 | `illegal-transition` | Re-read the transaction; its status does not allow this. |
 | 409 | `concurrent-update` | Retry (`Retry-After` is set). |
+| 404 | `change-not-found` | Check the subscription and change ids. |
+| 409 | `already-billed`, `billed-ahead` | An item is already charged for those days; void or credit that first. |
+| 409 | `pending-charge` | Commit or void the quoted invoice before changing it. |
+| 409 | `change-in-progress` | Commit or abandon the open change first. |
+| 409 | `change-closed` | Re-read the change; it can no longer move that way. |
+| 422 | `not-billed`, `nothing-to-correct` | There is no standing charge to change. |
+| 422 | `billing-mismatch` | Send the currency, pricing mode and period end that were billed. |
 | 422 | `idempotency-key-reused` | Use a new key for a new request. |
 | 422 | `invalid-refund` | Credit no more than what is left on the line. |
 | 422 | `unsupported-address`, `rate-not-available`, `provider-rejected` | Fix the data; retrying will not help. |
@@ -533,7 +564,7 @@ Errors are [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem details wi
 | 503 | `provider-unavailable` | Retry (`Retry-After` is set). No cached estimate was possible. |
 
 The API has no authentication of its own: it is meant to run as an internal service behind a gateway or mesh that
-handles caller identity. Subscription operations are not exposed over HTTP yet.
+handles caller identity.
 
 ## Operations
 
