@@ -18,7 +18,7 @@ changelog's "Known limits" call out, plus the operational work a production tax 
 
 - [x] 11. Nexus policy: registration table with effective dates, economic-threshold tracking (trailing-twelve-month sales and transaction counts, idempotent ledger), and a provider decorator that drops levies the seller need not collect, with a recorded reason per jurisdiction
 - [x] 12. Subscription operations over HTTP: renewal, mid-cycle change, address correction and trial conversion endpoints with OpenAPI docs, idempotency keys and MockMvc tests
-- [ ] 13. Wire nexus into the service: configuration-driven registrations and thresholds, ledger fed from committed transactions (including refunds), `nexus` explanation in quote responses, audit events for threshold crossings
+- [x] 13. Wire nexus into the service: configuration-driven registrations and thresholds, ledger fed from committed transactions (including refunds), `nexus` explanation in quote responses, audit events for threshold crossings
 - [ ] 14. Exemption certificates: customer certificate model (resale, nonprofit, government) with jurisdiction scope and validity dates, applied before the provider call, audited, with expiry handling
 - [ ] 15. EU VAT specifics: B2B reverse charge with a stubbed VAT-ID validation service, place-of-supply evidence (two non-conflicting pieces), and One-Stop-Shop reporting totals
 - [ ] 16. Authentication and tenancy: OAuth2 resource server with scopes, per-merchant isolation of transactions and idempotency keys, rate limiting, security tests

@@ -13,8 +13,11 @@ All notable changes to this project are documented here. The format follows
 - **Nexus policy** (`tax-core`, package `nexus`): a `RegistrationTable` with half-open effective dates, economic
   `EconomicThreshold`s (sales amount and/or transaction count, inclusive or exclusive) tested against an idempotent
   `SalesActivityLedger`, a `RegistrationNexusPolicy` that returns a reasoned `NexusDecision`, and a
-  `NexusAwareTaxProvider` decorator that recalculates quotes from only the levies the seller collects. Not yet wired
-  into `tax-service`; see roadmap item 13.
+  `NexusAwareTaxProvider` decorator that recalculates quotes from only the levies the seller collects.
+- **Nexus in the service** (`tax-service`, off by default): `tax-engine.nexus.*` configures registrations and
+  thresholds; committed sales, voids and refunds feed a PostgreSQL sales ledger in the same database transaction;
+  quote responses explain each levy under `nexus`; threshold crossings are recorded, logged, counted and listed at
+  `GET /v1/nexus/crossings`. Migration `V5` adds the tables and the sale destination (country and region only).
 
 ### Changed
 
