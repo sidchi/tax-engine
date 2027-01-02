@@ -20,8 +20,14 @@ import io.github.sidchi.tax.lifecycle.TaxRefund
 import io.github.sidchi.tax.lifecycle.TaxTransaction
 import io.github.sidchi.tax.lifecycle.TransactionId
 import io.github.sidchi.tax.lifecycle.TransactionStatus
+import io.github.sidchi.tax.nexus.NexusAssessment
+import io.github.sidchi.tax.nexus.NexusDecision
+import io.github.sidchi.tax.nexus.Obligation
+import io.github.sidchi.tax.nexus.SaleDestination
+import io.github.sidchi.tax.nexus.SalesEntries
 import io.github.sidchi.tax.provider.ProviderId
 import io.github.sidchi.tax.service.audit.JdbcAuditLog
+import io.github.sidchi.tax.service.nexus.NexusRecorder
 import org.springframework.dao.OptimisticLockingFailureException
 import org.springframework.jdbc.core.RowMapper
 import org.springframework.jdbc.core.simple.JdbcClient
@@ -45,11 +51,13 @@ import java.util.UUID
  *
  * Every write also appends its audit events ([AuditEvents]) to the [JdbcAuditLog] inside the same database
  * transaction, so nothing can change a transaction without leaving a record, and a rolled-back change leaves none.
+ * The sales ledger that economic nexus is tested against ([NexusRecorder]) is fed the same way.
  */
 @Repository
 class JdbcTaxTransactionRepository(
     private val jdbc: JdbcClient,
     private val audit: JdbcAuditLog,
+    private val nexus: NexusRecorder,
 ) : TaxTransactionRepository {
     @Transactional(readOnly = true)
     override fun findById(id: TransactionId): TaxTransaction? =
@@ -89,6 +97,8 @@ class JdbcTaxTransactionRepository(
                     "version" to transaction.version,
                     "createdAt" to transaction.createdAt.toTimestamp(),
                     "updatedAt" to transaction.updatedAt.toTimestamp(),
+                    "country" to transaction.nexus?.destination?.country?.value,
+                    "region" to transaction.nexus?.destination?.region,
                 ),
             )
             .update()
@@ -99,7 +109,9 @@ class JdbcTaxTransactionRepository(
                 .update()
             insertLines(transaction.id, QUOTE_DOCUMENT, quote)
             transaction.refunds.forEach { insertRefund(transaction.id, it) }
+            insertDecisions(transaction.id, transaction.nexus?.decisions.orEmpty())
             audit.append(AuditEvents.onInsert(transaction))
+            nexus.record(transaction.id, SalesEntries.onInsert(transaction))
         }
         return inserted == 1
     }
@@ -129,8 +141,29 @@ class JdbcTaxTransactionRepository(
         }
         val newRefunds = transaction.refunds.drop(storedRefunds)
         newRefunds.forEach { insertRefund(transaction.id, it) }
-        audit.append(AuditEvents.onUpdate(previousStatus.orElseThrow(), transaction, newRefunds))
+        val previous = previousStatus.orElseThrow()
+        audit.append(AuditEvents.onUpdate(previous, transaction, newRefunds))
+        nexus.record(transaction.id, SalesEntries.onUpdate(previous, transaction, newRefunds))
         return transaction.copy(version = transaction.version + 1)
+    }
+
+    private fun insertDecisions(id: TransactionId, decisions: List<NexusDecision>) {
+        decisions.forEachIndexed { decisionNo, decision ->
+            val jurisdiction = decision.jurisdiction
+            jdbc.sql(INSERT_DECISION)
+                .params(
+                    mapOf(
+                        "id" to id.value,
+                        "decisionNo" to decisionNo,
+                        "country" to jurisdiction.country.value,
+                        "level" to jurisdiction.level.name,
+                        "code" to jurisdiction.code,
+                        "name" to jurisdiction.name,
+                        "obligation" to decision.obligation.name,
+                    ),
+                )
+                .update()
+        }
     }
 
     private fun insertRefund(id: TransactionId, refund: TaxRefund) {
@@ -214,6 +247,9 @@ class JdbcTaxTransactionRepository(
             version = header.version,
             createdAt = header.createdAt,
             updatedAt = header.updatedAt,
+            nexus = header.destination?.let { destination ->
+                NexusAssessment(destination, jdbc.sql(SELECT_DECISIONS).param("id", id).query(decisionMapper).list())
+            },
         )
     }
 
@@ -232,6 +268,7 @@ class JdbcTaxTransactionRepository(
         val version: Long,
         val createdAt: Instant,
         val updatedAt: Instant,
+        val destination: SaleDestination?,
     )
 
     private class DocumentRow(
@@ -260,15 +297,16 @@ class JdbcTaxTransactionRepository(
 
         const val SELECT_HEADER = """
             SELECT id, idempotency_key, request_fingerprint, provider_id, status, currency, pricing_mode,
-                   rounding_level, rounding_mode, estimated, transaction_date, version, created_at, updated_at
+                   rounding_level, rounding_mode, estimated, transaction_date, version, created_at, updated_at,
+                   destination_country, destination_region
             FROM tax_transaction"""
 
         const val INSERT_HEADER = """
             INSERT INTO tax_transaction (id, idempotency_key, request_fingerprint, provider_id, status, currency,
                                          pricing_mode, rounding_level, rounding_mode, estimated, transaction_date,
-                                         version, created_at, updated_at)
+                                         version, created_at, updated_at, destination_country, destination_region)
             VALUES (:id, :key, :fingerprint, :provider, :status, :currency, :pricingMode, :roundingLevel,
-                    :roundingMode, :estimated, :transactionDate, :version, :createdAt, :updatedAt)
+                    :roundingMode, :estimated, :transactionDate, :version, :createdAt, :updatedAt, :country, :region)
             ON CONFLICT (idempotency_key) DO NOTHING"""
 
         const val SELECT_STATUS_FOR_UPDATE = "SELECT status FROM tax_transaction WHERE id = :id FOR UPDATE"
@@ -316,6 +354,27 @@ class JdbcTaxTransactionRepository(
                    taxable_amount, tax
             FROM tax_document_levy WHERE transaction_id = :id ORDER BY document_no, line_no, levy_no"""
 
+        const val INSERT_DECISION = """
+            INSERT INTO tax_nexus_decision (transaction_id, decision_no, country, jurisdiction_level,
+                                            jurisdiction_code, jurisdiction_name, obligation)
+            VALUES (:id, :decisionNo, :country, :level, :code, :name, :obligation)"""
+
+        const val SELECT_DECISIONS = """
+            SELECT country, jurisdiction_level, jurisdiction_code, jurisdiction_name, obligation
+            FROM tax_nexus_decision WHERE transaction_id = :id ORDER BY decision_no"""
+
+        val decisionMapper = RowMapper { rs, _ ->
+            NexusDecision(
+                Jurisdiction(
+                    country = CountryCode(rs.getString("country")),
+                    level = JurisdictionLevel.valueOf(rs.getString("jurisdiction_level")),
+                    code = rs.getString("jurisdiction_code"),
+                    name = rs.getString("jurisdiction_name"),
+                ),
+                Obligation.valueOf(rs.getString("obligation")),
+            )
+        }
+
         val headerMapper = RowMapper { rs, _ ->
             Header(
                 id = TransactionId(rs.getObject("id", UUID::class.java)),
@@ -334,6 +393,9 @@ class JdbcTaxTransactionRepository(
                 version = rs.getLong("version"),
                 createdAt = rs.instant("created_at"),
                 updatedAt = rs.instant("updated_at"),
+                destination = rs.getString("destination_country")?.let {
+                    SaleDestination(CountryCode(it), rs.getString("destination_region"))
+                },
             )
         }
 

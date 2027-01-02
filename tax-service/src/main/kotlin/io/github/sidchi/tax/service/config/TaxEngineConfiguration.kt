@@ -1,5 +1,11 @@
 package io.github.sidchi.tax.service.config
 
+import io.github.sidchi.tax.nexus.DestinationSalesLedger
+import io.github.sidchi.tax.nexus.NexusAwareTaxProvider
+import io.github.sidchi.tax.nexus.RegistrationNexusPolicy
+import io.github.sidchi.tax.nexus.RegistrationTable
+import io.github.sidchi.tax.nexus.SalesActivityLedger
+import io.github.sidchi.tax.nexus.ThresholdTracker
 import io.github.sidchi.tax.provider.TaxProvider
 import io.github.sidchi.tax.provider.ruletable.RuleTableProvider
 import io.github.sidchi.tax.provider.ruletable.SampleRuleTable
@@ -33,17 +39,20 @@ import java.util.concurrent.Executors
  * Provider calls go through a stack of decorators, outermost first:
  *
  * ```
- * CachedRateFallbackProvider   estimates from cached rates while the provider is unavailable  (@Primary TaxProvider)
+ * NexusAwareTaxProvider        drops levies the seller need not collect, when enabled          (@Primary TaxProvider)
+ * CachedRateFallbackProvider   estimates from cached rates while the provider is unavailable
  *   ResilientTaxProvider       timeout, retries with backoff, circuit breaker                  (reconciles estimates)
  *     MeteredTaxProvider       times each attempt
  *       upstream TaxProvider   the provider that actually computes tax                          (@Qualifier UPSTREAM)
  * ```
  *
- * Code that needs "a tax provider" gets the whole stack. The [Reconciler] deliberately gets the stack *without* the
- * fallback, so an estimate is only ever confirmed by the real provider.
+ * Code that needs "a tax provider" gets the whole stack. Nexus sits outside the fallback so that the rate cache learns
+ * everything the provider levies, and a registration added today applies to estimates too. The [Reconciler]
+ * deliberately gets the stack *without* the fallback (or nexus), so an estimate is only ever confirmed by the real
+ * provider, comparing like with like.
  */
 @Configuration(proxyBeanMethods = false)
-@EnableConfigurationProperties(ResilienceProperties::class)
+@EnableConfigurationProperties(ResilienceProperties::class, NexusProperties::class)
 class TaxEngineConfiguration {
     private val log = LoggerFactory.getLogger(TaxEngineConfiguration::class.java)
 
@@ -96,19 +105,48 @@ class TaxEngineConfiguration {
     fun reconcileQueue(properties: ResilienceProperties): ReconcileQueue =
         InMemoryReconcileQueue(properties.fallback.queueCapacity)
 
-    /** The provider the rest of the service uses: the resilient provider, plus the cached-rate fallback if enabled. */
+    /** Who the seller is registered with, shared by the quote-time policy and the threshold tracker. */
+    @Bean
+    fun registrationTable(properties: NexusProperties): RegistrationTable = properties.registrationTable()
+
+    /** Feeds the sales ledger and notices threshold crossings; the ledger is kept even while filtering is off. */
+    @Bean
+    fun thresholdTracker(
+        ledger: SalesActivityLedger,
+        registrations: RegistrationTable,
+        properties: NexusProperties,
+    ): ThresholdTracker = ThresholdTracker(ledger, registrations, properties.thresholdRules())
+
+    /**
+     * The provider the rest of the service uses: the resilient provider, plus the cached-rate fallback and the nexus
+     * filter where enabled.
+     */
     @Bean
     @Primary
+    @Suppress("LongParameterList") // a bean method: the parameters are what Spring injects
     fun taxProvider(
         resilient: ResilientTaxProvider,
         rateCache: RateCache,
         reconcileQueue: ReconcileQueue,
         properties: ResilienceProperties,
         clock: Clock,
-    ): TaxProvider = if (properties.fallback.enabled) {
-        CachedRateFallbackProvider(resilient, rateCache, reconcileQueue, clock, properties.fallback.maxAge)
-    } else {
-        resilient
+        nexus: NexusProperties,
+        registrations: RegistrationTable,
+        ledger: SalesActivityLedger,
+    ): TaxProvider {
+        val collected = if (properties.fallback.enabled) {
+            CachedRateFallbackProvider(resilient, rateCache, reconcileQueue, clock, properties.fallback.maxAge)
+        } else {
+            resilient
+        }
+        if (!nexus.enabled) return collected
+        val rules = nexus.thresholdRules()
+        val policy = RegistrationNexusPolicy(
+            registrations = registrations,
+            thresholds = rules.associate { it.jurisdiction to it.threshold },
+            ledger = DestinationSalesLedger(ledger, rules),
+        )
+        return NexusAwareTaxProvider(collected, policy)
     }
 
     /** Re-quotes estimates against the provider without the fallback; scheduled by [ReconcileJob]. */

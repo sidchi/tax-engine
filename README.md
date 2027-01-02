@@ -366,8 +366,30 @@ result.notCollected                      // e.g. NOT_REGISTERED, BELOW_THRESHOLD
 
 Dropped levies are removed by recalculating the quote, not by subtracting from it, so tax-inclusive prices and
 per-invoice rounding stay correct. The reasoning and trade-offs are in the
-[design document](docs/DESIGN.md#nexus-deciding-where-the-seller-collects). The policy is not yet wired into
-`tax-service` (roadmap item 13).
+[design document](docs/DESIGN.md#nexus-deciding-where-the-seller-collects).
+
+### In the service
+
+Filtering is off by default. Turn it on and describe the seller in configuration (sample figures, not tax advice):
+
+```yaml
+tax-engine:
+  nexus:
+    enabled: true
+    currency: USD
+    registrations:
+      - {country: US, level: STATE, code: US-WA, name: Washington, from: 2026-01-01}
+    thresholds:
+      - {country: US, level: STATE, code: US-CA, name: California, sales-amount: 100000.00, transactions: 200}
+```
+
+- Codes are the ones your provider returns. If a provider uses its own ids, add `region:` to the threshold so sales
+  can be matched to it by address. Local levies need their own registration rows.
+- Quote responses gain `nexus`: one entry per levied jurisdiction with `collected` and a `reason`.
+- Committed sales count gross (exempt lines included) and net of tax; refunds and voids take them back. The ledger is
+  kept even while filtering is off, so thresholds have history when you turn it on.
+- When a commit takes the seller over a threshold without a registration, the crossing is recorded
+  (`GET /v1/nexus/crossings`), logged at WARN and counted in `tax.nexus.threshold.crossings`.
 
 ## Subscription tax
 

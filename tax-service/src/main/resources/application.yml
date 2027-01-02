@@ -67,6 +67,22 @@ tax-engine:
       reconcile-batch-size: 100
       reconcile-max-attempts: 10
 
+  # Nexus: collect only where the seller is registered or over an economic threshold (see NexusProperties). Off by
+  # default, which collects whatever the provider levies. The sales ledger is kept either way, so thresholds have
+  # history when this is turned on. Jurisdiction codes must be the ones your provider returns.
+  nexus:
+    enabled: false
+    # Currency the threshold amounts are stated in.
+    currency: USD
+    # registrations:
+    #   - {country: US, level: STATE, code: US-WA, name: Washington, from: 2026-01-01}
+    #   # Local levies need their own rows.
+    #   - {country: US, level: CITY, code: US-WA-SAMPLE-CITY, name: Sample City, from: 2026-01-01}
+    # thresholds:            # country or state level; sample figures, not tax advice
+    #   - {country: US, level: STATE, code: US-CA, name: California, sales-amount: 100000.00, transactions: 200}
+    #   # With a provider that uses its own ids, say which address region the id covers:
+    #   - {country: US, level: STATE, code: "53", name: Sample State, region: WA, sales-amount: 100000.00}
+
   # Daily reconciliation of committed tax against the provider's own records (see ReconciliationProperties). Off by
   # default: enabling it requires the application to provide a ProviderLedger bean.
   reconciliation:

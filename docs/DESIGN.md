@@ -193,6 +193,25 @@ answer, and the same explanation, whichever provider quoted, including the cache
 **Not yet done.** `tax-service` does not apply the policy: wiring (configuration, a ledger fed from committed
 transactions, the explanation in API responses, audit events for threshold crossings) is roadmap item 13.
 
+### In the service
+
+- **Where a sale went is stored, not derived.** A below-threshold sale has no levy left on its quote, so the ledger
+  cannot be rebuilt from quotes. Each transaction keeps the destination country and region (no street) and the
+  decisions made at quote time, which also makes a replayed quote explain itself identically.
+- **Fed inside the commit.** Ledger rows are written in the same database transaction as the commit, void or refund,
+  like the audit log: no outbox, no lag, no drift. The cost is that the ledger must live in the same database.
+- **Crossings need serialization.** Two concurrent commits can each read a total below the line under READ COMMITTED
+  and both miss the crossing. A per-jurisdiction advisory lock, taken only where a threshold exists, serializes
+  them. A very busy jurisdiction would contend on it; the next step would be a running counter row, or asynchronous
+  evaluation from an outbox.
+- **Outside the fallback.** The nexus filter wraps the cached-rate fallback, so the cache holds everything the
+  provider levies and reconciliation of estimates compares like with like.
+
+**Known limits.** Sales in a currency other than the threshold's count as transactions but add no amount. Daily
+provider reconciliation will report a mismatch if a remote provider books tax that nexus removed here, so keep the
+provider's registrations in step. An address correction or mid-cycle change counts its new charge as a transaction.
+Transactions stored before this feature have no destination and do not count.
+
 ## Smaller decisions
 
 | Decision | Reason | Cost |
