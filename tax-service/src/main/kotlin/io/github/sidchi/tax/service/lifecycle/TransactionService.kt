@@ -7,6 +7,9 @@ import io.github.sidchi.tax.lifecycle.LifecycleException
 import io.github.sidchi.tax.lifecycle.RefundRequest
 import io.github.sidchi.tax.lifecycle.TaxTransaction
 import io.github.sidchi.tax.lifecycle.TransactionId
+import io.github.sidchi.tax.nexus.NexusAssessment
+import io.github.sidchi.tax.nexus.SaleDestination
+import io.github.sidchi.tax.nexus.assess
 import io.github.sidchi.tax.provider.TaxProvider
 import org.slf4j.LoggerFactory
 import org.springframework.dao.OptimisticLockingFailureException
@@ -45,13 +48,15 @@ class TransactionService(
         if (existing != null) {
             return replay(existing, key, fingerprint)
         }
+        val assessed = provider.assess(request)
         val quoted = TaxTransaction.quoted(
             idempotencyKey = key,
             fingerprint = fingerprint,
             providerId = provider.id,
             transactionDate = request.transactionDate,
-            quote = provider.quote(request),
+            quote = assessed.quote,
             now = clock.instant(),
+            nexus = NexusAssessment(SaleDestination.of(request.taxAddress), assessed.decisions),
         )
         return if (repository.insert(quoted)) {
             quoted

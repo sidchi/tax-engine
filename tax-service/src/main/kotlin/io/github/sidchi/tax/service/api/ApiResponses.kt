@@ -1,5 +1,6 @@
 package io.github.sidchi.tax.service.api
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import io.github.sidchi.tax.domain.JurisdictionLevel
 import io.github.sidchi.tax.domain.JurisdictionTax
 import io.github.sidchi.tax.domain.LineTax
@@ -9,6 +10,8 @@ import io.github.sidchi.tax.domain.TaxQuote
 import io.github.sidchi.tax.lifecycle.TaxRefund
 import io.github.sidchi.tax.lifecycle.TaxTransaction
 import io.github.sidchi.tax.lifecycle.TransactionStatus
+import io.github.sidchi.tax.nexus.NexusDecision
+import io.github.sidchi.tax.nexus.Obligation
 import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
@@ -52,6 +55,9 @@ data class TransactionResponse(
     val createdAt: Instant,
     /** When the transaction last changed. */
     val updatedAt: Instant,
+    /** Why tax was or was not collected per jurisdiction; absent when nexus filtering is off. */
+    @get:JsonInclude(JsonInclude.Include.NON_EMPTY)
+    val nexus: List<NexusDecisionResponse> = emptyList(),
 ) {
     /** Factories. */
     companion object {
@@ -75,8 +81,33 @@ data class TransactionResponse(
                 refunds = transaction.refunds.map(RefundResponse::of),
                 createdAt = transaction.createdAt,
                 updatedAt = transaction.updatedAt,
+                nexus = transaction.nexus?.decisions.orEmpty().map(NexusDecisionResponse::of),
             )
         }
+    }
+}
+
+/** The nexus decision for one jurisdiction the provider levied. */
+data class NexusDecisionResponse(
+    /** Jurisdiction identifier. */
+    val code: String,
+    /** Human-readable jurisdiction name. */
+    val name: String,
+    /** Level of government. */
+    val level: JurisdictionLevel,
+    /** Whether its tax is on this quote. */
+    val collected: Boolean,
+    /** The reason. */
+    val reason: Obligation,
+) {
+    internal companion object {
+        fun of(decision: NexusDecision) = NexusDecisionResponse(
+            code = decision.jurisdiction.code,
+            name = decision.jurisdiction.name,
+            level = decision.jurisdiction.level,
+            collected = decision.collects,
+            reason = decision.obligation,
+        )
     }
 }
 
