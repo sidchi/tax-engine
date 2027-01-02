@@ -5,6 +5,7 @@ import io.github.sidchi.tax.domain.Money
 import io.github.sidchi.tax.domain.PricingMode
 import io.github.sidchi.tax.domain.TaxQuote
 import io.github.sidchi.tax.domain.sum
+import io.github.sidchi.tax.nexus.NexusAssessment
 import io.github.sidchi.tax.provider.ProviderId
 import java.time.Instant
 import java.time.LocalDate
@@ -66,6 +67,8 @@ public data class TaxTransaction(
     public val createdAt: Instant,
     /** When the status last changed. */
     public val updatedAt: Instant = createdAt,
+    /** Destination and nexus decisions from the quote; null for transactions stored before they were kept. */
+    public val nexus: NexusAssessment? = null,
 ) {
     init {
         require(version >= 0) { "Version must not be negative, but was $version" }
@@ -176,6 +179,7 @@ public data class TaxTransaction(
             quote: TaxQuote,
             now: Instant,
             id: TransactionId = TransactionId.random(),
+            nexus: NexusAssessment? = null,
         ): TaxTransaction = TaxTransaction(
             id = id,
             idempotencyKey = idempotencyKey,
@@ -185,6 +189,7 @@ public data class TaxTransaction(
             quote = quote,
             status = TransactionStatus.QUOTED,
             createdAt = now,
+            nexus = nexus,
         )
     }
 }

@@ -56,3 +56,10 @@ public class NexusAwareTaxProvider(
         return NexusQuote(filtered, decisions)
     }
 }
+
+/**
+ * Quotes [request] and reports the nexus decisions, which are empty for a provider that does no nexus filtering. Lets
+ * callers keep the explanation without knowing how their provider is wired.
+ */
+public fun TaxProvider.assess(request: TaxRequest): NexusQuote =
+    if (this is NexusAwareTaxProvider) assess(request) else NexusQuote(quote(request), emptyList())

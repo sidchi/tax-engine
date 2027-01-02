@@ -68,12 +68,15 @@ public data class SalesEntry(
     public val date: LocalDate,
     /** Net sales amount; negative for a refund. */
     public val amount: Money,
-    /** How many transactions this entry adds: 1 for a sale, 0 for a refund (a refund does not undo a sale). */
+    /**
+     * How many transactions this entry adds: 1 for a sale, 0 for a refund (a refund does not undo a sale) and -1
+     * for the reversal of a voided sale.
+     */
     public val transactions: Int = 1,
 ) {
     init {
         require(key.isNotBlank()) { "Sales entry key must not be blank" }
-        require(transactions >= 0) { "Transactions must not be negative, but was $transactions" }
+        require(transactions >= -1) { "An entry can take back at most one transaction, but was $transactions" }
     }
 }
 
